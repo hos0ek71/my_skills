@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""Fail-closed execution harness for the existing job-serch scripts.
+
+Start runs build.py (which invokes extract.py), collect_postings.py and
+pack_batches.py. Finalize requires a complete, reviewed 판정.json before
+running build_outputs.py. This script does NOT invent Notion or job evidence.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+from datetime import date, datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "new-job-list-csv" / "scripts" / "build.py"
+EXTRACT = ROOT / "html-job-list-to-csv" / "scripts" / "extract.py"
+RANK = ROOT / "rank-companies" / "scripts"
+COLLECT = RANK / "collect_postings.py"
+PACK = RANK / "pack_batches.py"
+OUTPUT = RANK / "build_outputs.py"
+SCRIPTS = (BUILD, EXTRACT, COLLECT, PACK, OUTPUT)
+COLUMNS = ("번호", "페이지", "기업명", "공고명", "근무지역", "경력",
+           "학력", "고용형태", "직무태그", "마감표시", "공고ID", "공고URL")
+KNOWN = {"ok", "mixed", "image", "empty", "blocked", "expired",
+         "invalid_input", "fetch_failed"}
+REVIEWABLE = {"ok", "mixed"}
+
+
+class GateError(Exception):
+    """A prerequisite or execution gate failed."""
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def save_json(path, data):
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def records(path):
+    with Path(path).open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        return reader.fieldnames or [], list(reader)
+
+
+def artifact_hashes(paths):
+    return {str(path.resolve()): digest(path) for path in paths}
+
+
+def verify_hashes(saved, label):
+    for name, expected in saved.items():
+        path = Path(name)
+        if not path.is_file() or digest(path) != expected:
+            raise GateError(f"{label}: 파일이 없거나 검증 후 수정됨: {name}")
+
+
+def check_scope(scope, applied_count):
+    parts = [p.strip() for p in scope.split("·")]
+    if not parts or any(not re.fullmatch(r".+\s\d+/\d+", p) for p in parts):
+        raise GateError("Notion 조회 범위는 '지원목록 45/45 · 취업 기준 15/15 · 프로젝트 4/4' 형식이어야 합니다")
+    if not all(int(p.rsplit(" ", 1)[1].split("/")[0]) <= int(p.rsplit(" ", 1)[1].split("/")[1]) for p in parts):
+        raise GateError("Notion 조회 수가 대상 수보다 큽니다")
+    match = next((re.search(r"^지원목록\s+(\d+)/(\d+)$", p) for p in parts
+                  if p.startswith("지원목록 ")), None)
+    if not match or int(match[1]) != applied_count or int(match[2]) != applied_count:
+        raise GateError("지원목록 조회 건수와 applied JSON 회사 수가 일치해야 합니다")
+    if not any(p.startswith("취업 기준 ") for p in parts) or not any(p.startswith("프로젝트 ") for p in parts):
+        raise GateError("취업 기준과 프로젝트 Notion 조회 범위를 포함해야 합니다")
+    return " · ".join(parts)
+
+
+def applied_count(path):
+    obj = read_json(path)
+    names = obj.get("names") if isinstance(obj, dict) else obj
+    if not isinstance(names, list) or not all(isinstance(x, str) and x.strip() for x in names):
+        raise GateError("applied JSON은 회사명 문자열 배열 또는 names 속성으로 구성되어야 합니다")
+    return len(names)
+
+
+def listing(path):
+    columns, rows = records(path)
+    if tuple(columns) != COLUMNS:
+        raise GateError("목록 CSV의 12개 열과 순서가 원본 스킬 계약과 다릅니다")
+    if not rows:
+        raise GateError("채용공고 0건: 빈 결과를 성공으로 간주하지 않습니다")
+    for i, row in enumerate(rows, 1):
+        if row.get("번호") != str(i) or None in row:
+            raise GateError(f"목록 CSV 번호 또는 필드 불일치: {i}")
+        if not row["기업명"].strip() or not row["공고명"].strip():
+            raise GateError(f"회사명/공고명 누락: {i}")
+    return rows
+
+
+def collected(work, rows):
+    summary_path = work / "summary.json"
+    post_path = work / "postings.jsonl"
+    if not summary_path.is_file() or not post_path.is_file():
+        raise GateError("수집 요약 또는 postings.jsonl 없음")
+    summary = read_json(summary_path)
+    posts = [json.loads(s) for s in post_path.read_text(encoding="utf-8").splitlines() if s.strip()]
+    by_id = {}
+    source_digest = digest(work / "채용공고.csv")
+    for post in posts:
+        n = post.get("row_id")
+        if type(n) is not int or n not in range(1, len(rows) + 1) or n in by_id:
+            raise GateError("공고 row_id가 중복되거나 입력 범위를 벗어났습니다")
+        if post.get("key") != f"{source_digest}:{n}":
+            raise GateError(f"수집 기록의 입력 CSV 해시 불일치: {n}")
+        state = post.get("status")
+        if state not in KNOWN:
+            raise GateError(f"미집계/알 수 없는 수집 상태: row_id {n}: {state}")
+        if state in REVIEWABLE and not (post.get("text") or "").strip():
+            raise GateError(f"본문 수집 성공이라지만 본문이 없음: {n}")
+        by_id[n] = post
+    if set(by_id) != set(range(1, len(rows) + 1)):
+        raise GateError("수집 단계에서 처리되지 않은 공고가 존재합니다")
+    if (summary.get("input_rows") != len(rows)
+            or summary.get("selected_rows") != len(rows)
+            or summary.get("postings") != len(rows)):
+        raise GateError("summary.json 집계와 입력 행 수가 다릅니다")
+    counts = {s: sum(p["status"] == s for p in posts) for s in sorted({p["status"] for p in posts})}
+    if summary.get("statuses") != counts:
+        raise GateError("summary.json 상태별 집계와 실제 공고 레코드가 다릅니다")
+    return by_id, counts
+
+
+def packed(work, posts):
+    nonit = work / "nonit_titles.md"
+    unavailable = work / "unavailable.md"
+    batch_dir = work / "batches"
+    if not (nonit.is_file() and unavailable.is_file() and batch_dir.is_dir()):
+        raise GateError("pack_batches.py의 필수 산출물이 없습니다")
+    batches = sorted(batch_dir.glob("batch_*.md"))
+    chunks = [nonit.read_text(encoding="utf-8"),
+              unavailable.read_text(encoding="utf-8")]
+    chunks.extend(p.read_text(encoding="utf-8") for p in batches)
+    for row_id, post in posts.items():
+        tag = f"### #{row_id} "
+        expected = chunks[1] if post["status"] not in REVIEWABLE else "\n".join([chunks[0], *chunks[2:]])
+        if tag not in expected:
+            raise GateError(f"배치에서 누락된 공고: row_id {row_id}")
+    return [nonit, unavailable, *batches]
+
+
+def verify_judgments(path, posts):
+    data = read_json(path)
+    if not isinstance(data, list):
+        raise GateError("판정 JSON은 배열이어야 합니다")
+    found = {}
+    for item in data:
+        if not isinstance(item, dict) or type(item.get("row_id")) is not int:
+            raise GateError("판정의 row_id는 정수여야 합니다")
+        n = item["row_id"]
+        if n in found or n not in posts:
+            raise GateError(f"판정 row_id 중복 또는 미등록: {n}")
+        decision = item.get("decision")
+        if decision not in {"pass", "check", "insufficient", "far", "exclude"}:
+            raise GateError(f"판정 유형 미기재/오류: {n}")
+        status = posts[n]["status"]
+        readable = status in REVIEWABLE or (status == "image" and item.get("image_reviewed") is True)
+        if not readable and decision not in {"insufficient", "check"}:
+            raise GateError(f"본문 미판독 공고를 확정 판정함: {n} ({status})")
+        if not readable and any(
+            x.get("score") is not None for x in item.get("evidence", {}).values()
+            if isinstance(x, dict)
+        ):
+            raise GateError(f"본문 미판독 공고에 근거 없는 점수가 있습니다: {n}")
+        if not (item.get("summary") or item.get("evidence")):
+            raise GateError(f"판정 사유가 없는 공고: {n}")
+        found[n] = item
+    if set(found) != set(posts):
+        missing = sorted(set(posts) - set(found))
+        raise GateError(f"판정 JSON에 빠진 공고: {missing}")
+    return data
+
+
+def verify_outputs(paths, rows, scope):
+    ranks_path, evidence_path = paths
+    headers, ranks = records(ranks_path)
+    eheaders, proof = records(evidence_path)
+    if len(ranks) != len(rows) or "Notion 조회" not in headers or "구간" not in headers:
+        raise GateError("순위 CSV 행 수 또는 필수 열 오류")
+    if not proof or not {"row_id", "공고ID", "출처", "Notion 조회"}.issubset(eheaders):
+        raise GateError("근거 CSV 누락 또는 필수 열 오류")
+    ids = [int(item["row_id"]) for item in ranks]
+    if sorted(ids) != list(range(1, len(rows) + 1)):
+        raise GateError("순위 CSV row_id 누락/중복")
+    proof_ids = {int(item["row_id"]) for item in proof}
+    if proof_ids != set(ids):
+        raise GateError("근거 CSV row_id 연결 불일치")
+    if any(r.get("Notion 조회") != scope for r in ranks + proof):
+        raise GateError("Notion 조회 범위가 입력과 다릅니다")
+    if any(r.get("수집상태") in {"not_collected", "", None} for r in ranks):
+        raise GateError("미실행 수집 기록이 순위 CSV에 포함됨")
+    if any(not r.get("출처") for r in proof):
+        raise GateError("근거 출처가 누락됨")
+    ranked = [r for r in ranks if r["구간"] == "순위권"]
+    if sorted(int(r["순위"]) for r in ranked) != list(range(1, len(ranked) + 1)):
+        raise GateError("순위권 순위 번호 불연속")
+    if any(float(r.get("사실확인률") or 0) < 50 for r in ranked):
+        raise GateError("사실 확인률이 50% 미만인 순위권 공고 존재")
+    return {"total": len(ranks), "ranked": len(ranked),
+            "zones": {zone: sum(r["구간"] == zone for r in ranks)
+                      for zone in sorted({r["구간"] for r in ranks})}}
+
+
+def command(state, path, label, argv, validator):
+    state["steps"][label] = {"status": "running", "command": argv, "started": now(),
+                              "script_sha256": digest(path)}
+    save_json(state["work"] / "manifest.json", state)
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=1800, check=False)
+        state["steps"][label]["exit_code"] = proc.returncode
+        state["steps"][label]["stdout_tail"] = proc.stdout[-3000:]
+        state["steps"][label]["stderr_tail"] = proc.stderr[-3000:]
+        if proc.returncode:
+            raise GateError(f"{label} 종료 코드 {proc.returncode}: {proc.stderr[-600:]}")
+        files = validator()
+        state["steps"][label].update(status="verified", finished=now(),
+                                      artifacts=artifact_hashes(files))
+    except Exception as exc:
+        state["steps"][label].update(status="failed", finished=now(), error=str(exc))
+        state["status"] = "failed"
+        save_json(state["work"] / "manifest.json", state)
+        raise
+    save_json(state["work"] / "manifest.json", state)
+
+
+def preflight(state):
+    verify_hashes(state["inputs"], "입력")
+    verify_hashes(state["scripts"], "스크립트")
+    for label in ("build", "collect", "pack"):
+        step = state["steps"].get(label)
+        if step and step.get("status") == "verified":
+            verify_hashes(step["artifacts"], label)
+
+
+def start(args):
+    work = args.out.resolve()
+    manifest_path = work / "manifest.json"
+    if args.resume:
+        if not manifest_path.is_file():
+            raise GateError("재개할 manifest.json이 없습니다")
+        state = read_json(manifest_path)
+        state["work"] = work
+        preflight(state)
+        if state.get("status") in {"complete", "partial"}:
+            raise GateError("이미 최종 결과가 생성됐습니다. 새 작업 폴더를 사용하세요")
+        if state["steps"].get("build", {}).get("status") != "verified" and (work / "채용공고.csv").exists():
+            raise GateError("검증되지 않은 기존 CSV가 있습니다. 새 작업 폴더를 사용하세요")
+    else:
+        if work.exists() and any(work.iterdir()):
+            raise GateError("출력 폴더가 비어 있지 않습니다. 새 폴더 또는 --resume을 사용하세요")
+        count = applied_count(args.applied)
+        scope = check_scope(args.notion_scope, count)
+        html_files = [p.resolve() for p in args.html]
+        if not html_files or any(not p.is_file() or p.suffix.lower() not in {".html", ".htm"} for p in html_files):
+            raise GateError("유효한 HTML 파일을 하나 이상 지정해야 합니다")
+        work.mkdir(parents=True, exist_ok=True)
+        state = {
+            "version": 1, "created": now(), "status": "running",
+            "work": work, "scope": scope,
+            "input_html": [str(p) for p in html_files],
+            "applied": str(args.applied.resolve()),
+            "applied_count": count,
+            "inputs": artifact_hashes([*html_files, args.applied]),
+            "scripts": artifact_hashes(SCRIPTS),
+            "steps": {},
+        }
+        save_json(manifest_path, state)
+
+    scope = state["scope"]
+    csv_path = work / "채용공고.csv"
+    argv = [sys.executable, "-I", str(BUILD), "--latest", *state["input_html"],
+            "--applied", state["applied"], "--output", str(csv_path),
+            "--skills-dir", str(ROOT)]
+    if state["steps"].get("build", {}).get("status") != "verified":
+        command(state, BUILD, "build", argv, lambda: ([csv_path] if listing(csv_path) else []))
+    rows = listing(csv_path)
+    if state["steps"].get("collect", {}).get("status") != "verified":
+        argv = [sys.executable, "-I", str(COLLECT), str(csv_path), "--out", str(work),
+                "--sleep", str(args.sleep)]
+        command(state, COLLECT, "collect", argv,
+                lambda: ([work / "postings.jsonl", work / "summary.json", work / "companies.jsonl"]
+                         if collected(work, rows) else []))
+    posts, counts = collected(work, rows)
+    if state["steps"].get("pack", {}).get("status") != "verified":
+        argv = [sys.executable, "-I", str(PACK), str(csv_path), str(work)]
+        command(state, PACK, "pack", argv, lambda: packed(work, posts))
+    state["status"] = "awaiting_judgments"
+    state["collection"] = counts
+    state["listing_rows"] = len(rows)
+    save_json(manifest_path, state)
+    print(json.dumps({"status": state["status"], "rows": len(rows), "collection": counts,
+                      "judgment_input": str(work / "batches"),
+                      "unavailable": str(work / "unavailable.md"),
+                      "manifest": str(manifest_path)}, ensure_ascii=False))
+
+
+def finalize(args):
+    work = args.out.resolve()
+    manifest_path = work / "manifest.json"
+    if not manifest_path.is_file():
+        raise GateError("시작 단계 manifest.json이 없습니다")
+    state = read_json(manifest_path)
+    state["work"] = work
+    if state.get("status") != "awaiting_judgments":
+        raise GateError("수집·배치 검증이 완료되지 않았거나 이미 최종화됐습니다")
+    preflight(state)
+    if any(state["steps"].get(label, {}).get("status") != "verified"
+           for label in ("build", "collect", "pack")):
+        raise GateError("필수 실행 단계가 검증되지 않았습니다")
+    rows = listing(work / "채용공고.csv")
+    posts, counts = collected(work, rows)
+    packed(work, posts)
+    verify_judgments(args.judgments, posts)
+    argv = [sys.executable, "-I", str(OUTPUT), str(work / "채용공고.csv"),
+            str(work), str(args.judgments.resolve()), "--date", args.date.isoformat(),
+            "--out-dir", str(work), "--notion-scope", state["scope"]]
+    if args.guro_estimate:
+        argv.append("--guro-estimate")
+    if args.weights:
+        argv.extend(["--weights", str(args.weights.resolve())])
+    result = {}
+    def check_result():
+        step = state["steps"]["outputs"]
+        data = json.loads(step.get("stdout_tail") or "{}")
+        rank, proof = Path(data["ranking"]), Path(data["evidence"])
+        if rank.parent.resolve() != work or proof.parent.resolve() != work:
+            raise GateError("결과가 작업 폴더 밖에 만들어졌습니다")
+        result.update(verify_outputs((rank, proof), rows, state["scope"]))
+        result["paths"] = [str(rank), str(proof)]
+        return [rank, proof]
+
+    command(state, OUTPUT, "outputs", argv, check_result)
+    state["judgments_sha256"] = digest(args.judgments)
+    state["judgments_path"] = str(args.judgments.resolve())
+    state["status"] = ("complete" if all(p["status"] in REVIEWABLE for p in posts.values())
+                       else "partial")
+    state["result"] = result
+    state["finished"] = now()
+    save_json(manifest_path, state)
+    print(json.dumps({"status": state["status"], "result": result,
+                      "collection": counts, "manifest": str(manifest_path)}, ensure_ascii=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    first = sub.add_parser("start", help="Notion snapshot + HTML -> checked build/collect/pack")
+    first.add_argument("--html", nargs="+", type=Path)
+    first.add_argument("--applied", type=Path)
+    first.add_argument("--notion-scope")
+    first.add_argument("--out", type=Path, required=True)
+    first.add_argument("--sleep", type=float, default=2.0)
+    first.add_argument("--resume", action="store_true")
+    final = sub.add_parser("finalize", help="verified stages + reviewed judgments -> outputs")
+    final.add_argument("--out", type=Path, required=True)
+    final.add_argument("--judgments", type=Path, required=True)
+    final.add_argument("--date", type=date.fromisoformat, default=date.today())
+    final.add_argument("--guro-estimate", action="store_true")
+    final.add_argument("--weights", type=Path)
+    status = sub.add_parser("status", help="read last manifest without executing")
+    status.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        if args.action == "start":
+            if not args.resume and (not args.html or not args.applied or not args.notion_scope):
+                parser.error("start requires --html, --applied, --notion-scope")
+            start(args)
+        elif args.action == "finalize":
+            finalize(args)
+        else:
+            obj = read_json(args.out / "manifest.json")
+            print(json.dumps({"status": obj.get("status"), "steps": obj.get("steps"),
+                              "collection": obj.get("collection"), "result": obj.get("result")},
+                             ensure_ascii=False, indent=2, default=str))
+    except (OSError, ValueError, KeyError, TypeError, GateError, subprocess.TimeoutExpired) as exc:
+        print(f"HARNESS BLOCKED: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
