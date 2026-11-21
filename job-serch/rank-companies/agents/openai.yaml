@@ -1,0 +1,4 @@
+interface:
+  display_name: "사람인 공고 순위"
+  short_description: "사람인 공고를 수집하고 개인 취업 기준과 증빙에 맞춰 순위와 근거 CSV 작성"
+  default_prompt: "$rank-companies로 이 CSV의 사람인 공고를 수집하고 내 취업 기준에 맞춰 순위를 만들어줘."
