@@ -1,0 +1,31 @@
+name: job-serch harness contract tests
+
+on:
+  push:
+    paths:
+      - "job-serch/**"
+      - ".github/workflows/job-serch-harness.yml"
+  pull_request:
+    paths:
+      - "job-serch/**"
+      - ".github/workflows/job-serch-harness.yml"
+  workflow_dispatch:
+
+jobs:
+  contract-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Harness offline contract + integration tests
+        run: python3 -m unittest discover -s job-serch/harness/tests -v
+      - name: Original extraction/build tests
+        env:
+          JOB_SKILLS_DIR: ${{ github.workspace }}/job-serch
+        run: python3 -m unittest discover -s job-serch/new-job-list-csv/tests -v
+      - name: Original rank-companies tests
+        run: python3 -m unittest discover -s job-serch/rank-companies/tests -v
