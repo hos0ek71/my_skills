@@ -225,7 +225,7 @@ def verify_outputs(paths, rows, scope):
 def command(state, path, label, argv, validator):
     state["steps"][label] = {"status": "running", "command": argv, "started": now(),
                               "script_sha256": digest(path)}
-    save_json(state["work"] / "manifest.json", state)
+    save_json(Path(state["work"]) / "manifest.json", state)
     try:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=1800, check=False)
         state["steps"][label]["exit_code"] = proc.returncode
@@ -239,9 +239,9 @@ def command(state, path, label, argv, validator):
     except Exception as exc:
         state["steps"][label].update(status="failed", finished=now(), error=str(exc))
         state["status"] = "failed"
-        save_json(state["work"] / "manifest.json", state)
+        save_json(Path(state["work"]) / "manifest.json", state)
         raise
-    save_json(state["work"] / "manifest.json", state)
+    save_json(Path(state["work"]) / "manifest.json", state)
 
 
 def preflight(state):
@@ -260,7 +260,7 @@ def start(args):
         if not manifest_path.is_file():
             raise GateError("재개할 manifest.json이 없습니다")
         state = read_json(manifest_path)
-        state["work"] = work
+        state["work"] = str(work)
         preflight(state)
         if state.get("status") in {"complete", "partial"}:
             raise GateError("이미 최종 결과가 생성됐습니다. 새 작업 폴더를 사용하세요")
@@ -277,7 +277,7 @@ def start(args):
         work.mkdir(parents=True, exist_ok=True)
         state = {
             "version": 1, "created": now(), "status": "running",
-            "work": work, "scope": scope,
+            "work": str(work), "scope": scope,
             "input_html": [str(p) for p in html_files],
             "applied": str(args.applied.resolve()),
             "applied_count": count,
@@ -321,7 +321,7 @@ def finalize(args):
     if not manifest_path.is_file():
         raise GateError("시작 단계 manifest.json이 없습니다")
     state = read_json(manifest_path)
-    state["work"] = work
+    state["work"] = str(work)
     if state.get("status") != "awaiting_judgments":
         raise GateError("수집·배치 검증이 완료되지 않았거나 이미 최종화됐습니다")
     preflight(state)
