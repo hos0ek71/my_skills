@@ -1,0 +1,26 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "author": {
+    "email": "jhseok0107@gmail.com",
+    "name": "\uadf8\uc18c\ub140"
+  },
+  "description": "\uadfc\uac70 \uae30\ubc18 \ucc44\uc6a9\uacf5\uace0 \ubd84\uc11d\uacfc Notion\u00b7GitHub \uac80\uc99d\uc744 \uac70\uccd0 \ud55c\uad6d\uc5b4 \uc774\ub825\uc11c\u00b7\uc790\uae30\uc18c\uac1c\uc11c DOCX\ub97c \ubd84\ub9ac \uc791\uc131\ud558\uace0 \uac80\uc218\ud558\ub294 ChatGPT\uc6a9 \ud30c\uc774\ud504\ub77c\uc778",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "capabilities": [
+          "Interactive"
+        ],
+        "category": "Productivity",
+        "defaultPrompt": "\ucc44\uc6a9\uacf5\uace0 URL\ub85c job_pipeline\uc744 \uc2e4\ud589\ud558\uace0 \uc774\ub825\uc11c\uc640 \uc790\uae30\uc18c\uac1c\uc11c \ub450 DOCX\ub97c \uc791\uc131\ud574 \uc918.",
+        "developerName": "\uadf8\uc18c\ub140",
+        "displayName": "Job Pipeline for ChatGPT",
+        "longDescription": "\ucc44\uc6a9\uacf5\uace0\u00b7Notion \uacbd\ud5d8 \uadfc\uac70\u00b7GitHub \ubcc0\uacbd \uc774\ub825\uc744 \ud655\uc778\ud558\uace0 \uc774\ub825\uc11c\uc640 \uc790\uae30\uc18c\uac1c\uc11c\ub97c \ubcc4\ub3c4 \ubb38\uc11c\ub85c \uc870\ub9bd\u00b7\uac80\uc99d\ud569\ub2c8\ub2e4. \uc81c\ucd9c\uacfc \uc678\ubd80 \uae30\ub85d\uc740 \uc790\ub3d9\uc73c\ub85c \uc218\ud589\ud558\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4.",
+        "shortDescription": "\uadfc\uac70 \uae30\ubc18 \uc9c0\uc6d0\uc11c\ub958 \uc791\uc131\u00b7\uac80\uc99d"
+      }
+    }
+  },
+  "name": "chatgpt-job-pipeline",
+  "repository": "https://github.com/hos0ek71/my_skiils",
+  "version": "0.1.0"
+}
