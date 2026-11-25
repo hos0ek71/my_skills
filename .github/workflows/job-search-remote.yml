@@ -1,0 +1,125 @@
+name: Job search remote runner
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        type: choice
+        options: [probe, start, finalize]
+        default: probe
+      input_sha:
+        description: "Commit SHA containing job-search-input/ (start or finalize)"
+        required: false
+        type: string
+      start_run_id:
+        description: "Successful start workflow run ID (finalize only)"
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      PHASE: ${{ inputs.phase }}
+      INPUT_SHA: ${{ inputs.input_sha }}
+      START_RUN_ID: ${{ inputs.start_run_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validate request and select source revision
+        id: source
+        run: |
+          set -euo pipefail
+          sha="$GITHUB_SHA"
+          if [[ "$PHASE" != probe ]]; then
+            [[ "$INPUT_SHA" =~ ^[a-f0-9]{40}$ ]]
+          fi
+          if [[ "$PHASE" == finalize ]]; then
+            [[ "$START_RUN_ID" =~ ^[0-9]+$ ]]
+            data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$START_RUN_ID")
+            jq -e '.conclusion == "success" and .path == ".github/workflows/job-search-remote.yml" and .event == "workflow_dispatch"' <<< "$data" >/dev/null
+            sha=$(jq -r .head_sha <<< "$data")
+            [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Offline contract tests
+        run: python3 -m unittest discover -s source/job-serch/harness/tests -v
+      - name: Probe permitted network
+        if: inputs.phase == 'probe'
+        run: |
+          python3 - <<'PY'
+          import socket, urllib.request
+          for host in ("www.saramin.co.kr", "www.jobkorea.co.kr"):
+              print(host, socket.getaddrinfo(host, 443)[0][4][0])
+              with urllib.request.urlopen("https://" + host, timeout=20) as r:
+                  print("HTTP", r.status)
+          PY
+      - uses: actions/checkout@v4
+        if: inputs.phase != 'probe'
+        with:
+          ref: ${{ inputs.input_sha }}
+          persist-credentials: false
+          path: request
+          sparse-checkout: job-search-input
+      - name: Prepare fixed source directory
+        if: inputs.phase != 'probe'
+        run: |
+          mkdir -p /tmp/job-search-remote
+          cp -a source/job-serch /tmp/job-search-remote/job-serch
+      - name: Start
+        if: inputs.phase == 'start'
+        run: |
+          set -euo pipefail
+          root=/tmp/job-search-remote
+          mkdir "$root/input"
+          cp -a request/job-search-input/html "$root/input/html"
+          cp request/job-search-input/{applied.json,notion-scope.txt} "$root/input/"
+          mapfile -d '' files < <(find "$root/input/html" -maxdepth 1 -type f \( -iname '*.html' -o -iname '*.htm' \) -print0 | sort -z)
+          [[ ${#files[@]} -gt 0 ]]
+          python3 "$root/job-serch/harness/run.py" start --html "${files[@]}" --applied "$root/input/applied.json" --notion-scope "$(cat "$root/input/notion-scope.txt")" --out "$root/work"
+          python3 "$root/job-serch/harness/run.py" status --out "$root/work"
+      - uses: actions/upload-artifact@v4
+        if: inputs.phase == 'start' && success()
+        with:
+          name: job-search-start
+          path: |
+            /tmp/job-search-remote/input
+            /tmp/job-search-remote/work
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        if: inputs.phase == 'finalize'
+        with:
+          name: job-search-start
+          run-id: ${{ inputs.start_run_id }}
+          github-token: ${{ github.token }}
+          path: /tmp/job-search-remote
+      - name: Finalize
+        if: inputs.phase == 'finalize'
+        run: |
+          set -euo pipefail
+          root=/tmp/job-search-remote
+          cp request/job-search-input/judgments.json "$root/judgments.json"
+          python3 "$root/job-serch/harness/run.py" finalize --out "$root/work" --judgments "$root/judgments.json" --date "$(TZ=Asia/Seoul date +%F)" --guro-estimate
+          python3 "$root/job-serch/harness/run.py" status --out "$root/work"
+      - uses: actions/upload-artifact@v4
+        if: inputs.phase == 'finalize' && success()
+        with:
+          name: job-search-final
+          path: |
+            /tmp/job-search-remote/work/*.csv
+            /tmp/job-search-remote/work/manifest.json
+          retention-days: 3
+          if-no-files-found: error
