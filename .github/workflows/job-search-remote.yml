@@ -46,11 +46,19 @@ jobs:
             [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.source.outputs.sha }}
-          persist-credentials: false
-          path: source
+      - name: Fetch pinned job-serch source without submodule traversal
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git init --bare "$RUNNER_TEMP/job-search-source.git"
+          git -C "$RUNNER_TEMP/job-search-source.git" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --depth=1 --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$SOURCE_SHA"
+          test "$(git -C "$RUNNER_TEMP/job-search-source.git" rev-parse FETCH_HEAD)" = "$SOURCE_SHA"
+          mkdir source
+          git -C "$RUNNER_TEMP/job-search-source.git" archive "$SOURCE_SHA" job-serch | tar -xf - -C source
+          test -f source/job-serch/harness/run.py
+          rm -rf "$RUNNER_TEMP/job-search-source.git"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -66,13 +74,18 @@ jobs:
               with urllib.request.urlopen("https://" + host, timeout=20) as r:
                   print("HTTP", r.status)
           PY
-      - uses: actions/checkout@v4
+      - name: Fetch approved input tree without submodule traversal
         if: inputs.phase != 'probe'
-        with:
-          ref: ${{ inputs.input_sha }}
-          persist-credentials: false
-          path: request
-          sparse-checkout: job-search-input
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git init --bare "$RUNNER_TEMP/job-search-input.git"
+          git -C "$RUNNER_TEMP/job-search-input.git" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --depth=1 --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$INPUT_SHA"
+          test "$(git -C "$RUNNER_TEMP/job-search-input.git" rev-parse FETCH_HEAD)" = "$INPUT_SHA"
+          mkdir request
+          git -C "$RUNNER_TEMP/job-search-input.git" archive "$INPUT_SHA" job-search-input | tar -xf - -C request
+          test -d request/job-search-input
+          rm -rf "$RUNNER_TEMP/job-search-input.git"
       - name: Prepare fixed source directory
         if: inputs.phase != 'probe'
         run: |
