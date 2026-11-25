@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "chatgpt-job-search",
+  "version": "0.1.0",
+  "description": "저장한 채용공고 HTML과 Notion 근거를 검증하여 지원순위 및 평가근거 CSV를 생성하는 스킬",
+  "author": {
+    "name": "hos0ek71"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "채용공고 검색",
+        "shortDescription": "채용공고 검증 및 지원순위",
+        "longDescription": "원본 Python 하네스와 Notion 지원 이력을 사용하여 채용공고를 필터링하고 평가합니다.",
+        "developerName": "hos0ek71",
+        "category": "Productivity",
+        "capabilities": [
+          "Interactive"
+        ],
+        "defaultPrompt": "첨부한 채용공고 HTML을 검증하고 지원순위 CSV를 만들어 줘."
+      }
+    }
+  }
+}
