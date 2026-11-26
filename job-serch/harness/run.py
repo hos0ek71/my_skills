@@ -350,6 +350,74 @@ def start(args):
                       "manifest": str(manifest_path)}, ensure_ascii=False))
 
 
+def finalization_ready(state):
+    steps = state.get("steps", {})
+    return (all(steps.get(k, {}).get("status") == "verified" for k in ("build", "collect", "pack"))
+            and (state.get("status") == "awaiting_judgments"
+                 or (state.get("status") == "failed" and steps.get("outputs", {}).get("status") == "failed")))
+
+
+def validate_finalization(work, state, judgments, checked_date, use_guro=False, weights_path=None):
+    """Read-only validation using exactly the output script's assessment rules."""
+    if not finalization_ready(state):
+        raise GateError("수집·배치 검증이 완료되지 않았거나 이미 최종화됐습니다")
+    preflight(state)
+    rows = listing(work / "채용공고.csv")
+    posts, counts = collected(work, rows)
+    packed(work, posts)
+    # Verify every row and the original output rules before writing any CSV.
+    import runpy
+    old_path = sys.path[:]
+    try:
+        ns = runpy.run_path(str(OUTPUT))
+    finally:
+        sys.path[:] = old_path
+    weights = ns["validate_weights"](read_json(weights_path)) if weights_path else None
+    errors = []
+    records = {}
+    if not isinstance(judgments, list):
+        return [{"row_id":None, "field":"judgments", "message":"판정 JSON은 배열이어야 합니다"}]
+    for item in judgments:
+        if not isinstance(item, dict) or type(item.get("row_id")) is not int:
+            errors.append({"row_id":None,"field":"row_id","message":"판정 row_id는 정수여야 합니다"})
+            continue
+        n = item["row_id"]
+        if n not in posts or n in records:
+            errors.append({"row_id":n,"field":"row_id","message":"중복 또는 등록되지 않은 공고"})
+            continue
+        records[n] = item
+        try:
+            decision = item.get("decision")
+            if decision not in {"pass","check","insufficient","far","exclude"}:
+                raise ValueError("판정 유형 오류")
+            if not (item.get("summary") or item.get("evidence")):
+                raise ValueError("판정 사유가 없습니다")
+            if not isinstance(item.get("evidence", {}), dict):
+                raise ValueError("evidence는 객체여야 합니다")
+            if any(not isinstance(e, dict) for e in item.get("evidence", {}).values()):
+                raise ValueError("각 evidence 항목은 객체여야 합니다")
+            if not isinstance(item.get("warnings", []), list) or any(not isinstance(w,str) for w in item.get("warnings",[])):
+                raise ValueError("warnings는 문자열 배열이어야 합니다")
+            readable = posts[n]["status"] in REVIEWABLE or (posts[n]["status"] == "image" and item.get("image_reviewed") is True)
+            if not readable and decision not in {"insufficient","check"}:
+                raise ValueError("본문 미판독 공고는 확인 필요 또는 자료 부족만 허용")
+            if not readable and any(e.get("score") is not None for e in item.get("evidence",{}).values()):
+                raise ValueError("본문 미판독 공고에 근거 없는 점수가 있습니다")
+            ns["assess"](item, rows[n-1], posts[n], use_guro, weights)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            msg = str(exc)
+            field = "evidence.decision.status" if "제외 판정에는 확인된" in msg else "judgment"
+            errors.append({"row_id":n,"field":field,"message":msg})
+    for n in sorted(set(posts)-set(records)):
+        errors.append({"row_id":n,"field":"row_id","message":"판정 누락"})
+    if not errors:
+        try:
+            ns["make_rows"](work/"채용공고.csv", work, judgments, checked_date, use_guro, weights, state["scope"])
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            errors.append({"row_id":None,"field":"judgments","message":str(exc)})
+    return errors
+
+
 def finalize(args):
     work = args.out.resolve()
     manifest_path = work / "manifest.json"
@@ -357,7 +425,7 @@ def finalize(args):
         raise GateError("시작 단계 manifest.json이 없습니다")
     state = read_json(manifest_path)
     state["work"] = str(work)
-    if state.get("status") != "awaiting_judgments":
+    if not finalization_ready(state):
         raise GateError("수집·배치 검증이 완료되지 않았거나 이미 최종화됐습니다")
     preflight(state)
     if any(state["steps"].get(label, {}).get("status") != "verified"
@@ -367,6 +435,13 @@ def finalize(args):
     posts, counts = collected(work, rows)
     packed(work, posts)
     verify_judgments(args.judgments, posts)
+    errors = validate_finalization(work, state, read_json(args.judgments), args.date.isoformat(), args.guro_estimate, args.weights)
+    if errors:
+        raise GateError(json.dumps({"error":"INVALID_JUDGMENTS","errors":errors}, ensure_ascii=False))
+    if state["steps"].get("outputs", {}).get("status") == "failed":
+        state.setdefault("recovery", []).append({"at":now(),"stage":"outputs","previous_step":state["steps"]["outputs"]})
+    state["status"] = "running"
+    save_json(manifest_path,state)
     argv = [sys.executable, "-I", str(OUTPUT), str(work / "채용공고.csv"),
             str(work), str(args.judgments.resolve()), "--date", args.date.isoformat(),
             "--out-dir", str(work), "--notion-scope", state["scope"]]
