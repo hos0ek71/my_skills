@@ -45,3 +45,29 @@ A homepage probe alone does not validate individual postings.
 
 Official file inputs: https://developers.openai.com/plugins/reference
 Do not claim installed/working in ChatGPT merely because source exists.
+
+## ChatGPT tunnel upload troubleshooting (v2)
+The official file object schema and openai/fileParams declaration are unchanged.
+The ChatGPT tool UI may show an array of file references; the runtime must
+resolve those references to objects containing download_url and file_id.
+Never synthesize a signed URL or fetch a bare ChatGPT file ID with an API key.
+
+Use actual Notion counts, e.g. (illustrative only)
+`지원목록 45/45 · 취업 기준 15/15 · 프로젝트 4/4`.
+A malformed scope is rejected before any network call.
+With the tunnel stopped, update the local checkout and restart it with the
+existing CONTROL_PLANE_API_KEY environment variable. Check health_check for
+upload_protocol=file-object-v2. Use a harmless attached HTML fixture first.
+If FILE_HOST_NOT_APPROVED is returned, verify the reported exact hostname
+against the trusted file integration before exporting JOB_SEARCH_FILE_HOSTS
+and restarting the tunnel; do not blindly allow the hostname or use wildcards.
+FILE_REFERENCE_NOT_RESOLVED means the attachment transport did not supply
+the file object. Refresh/re-discover the app; do not replace the ID with a
+local path. If SDK schema validation rejects the input before the handler,
+inspect that error separately. No file bytes, signed URL, or query token are
+included in the public diagnostics. FILE_HTTP_ERROR reports only HTTP status.
+A successful health check does not verify actual site reachability.
+The server/discover warning is a separate protocol compatibility issue:
+do not downgrade the SDK blindly; standard tools/list and tools/call
+already responded in the observed integration. Full live discovery and
+file transfer remain integration tests.
