@@ -119,5 +119,45 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.runner.enqueue(result["run_id"],"repair_pack")
 
+    def test_finalize_preflight_rejects_unverified_run(self):
+        result=self.runner.upload(self.files,["test"],self.scope)
+        with self.assertRaises(ValueError):
+            self.runner.validate_judgments(result["run_id"],[])
+
+    def test_finalize_invalid_judgments_not_queued(self):
+        from unittest.mock import patch
+        from runner import save
+        result=self.runner.upload(self.files,["test"],self.scope)
+        p=self.runner.path(result["run_id"])
+        state=self.runner.state(p)
+        state["status"]="awaiting_judgments"
+        save(p/"state.json",state)
+        errors=[{"row_id":6,"field":"evidence.decision.status","message":"확인된 사실 필요"}]
+        with patch.object(self.runner,"validate_judgments",return_value={"valid":False,"errors":errors}), patch.object(self.runner.pool,"submit") as submit:
+            with self.assertRaises(UploadError) as caught:
+                self.runner.enqueue(p.name,"finalize",[])
+            self.assertEqual(caught.exception.code,"INVALID_JUDGMENTS")
+            self.assertEqual(caught.exception.details["errors"],errors)
+            submit.assert_not_called()
+        self.assertFalse((p/"judgments.json").exists())
+        self.assertEqual(self.runner.state(p)["status"],"awaiting_judgments")
+
+    def test_failed_finalize_accepts_corrected_judgments(self):
+        from unittest.mock import patch
+        from runner import save
+        result=self.runner.upload(self.files,["test"],self.scope)
+        p=self.runner.path(result["run_id"])
+        state=self.runner.state(p)
+        state.update(status="failed",phase="finalize")
+        save(p/"state.json",state)
+        save(p/"judgments.json",[{"row_id":6,"decision":"exclude"}])
+        fixed=[{"row_id":6,"decision":"check"}]
+        with patch.object(self.runner,"validate_judgments",return_value={"valid":True,"errors":[]}), patch.object(self.runner.pool,"submit") as submit:
+            result=self.runner.enqueue(p.name,"finalize",fixed)
+            self.assertEqual(result["status"],"queued")
+            self.assertEqual(result["phase"],"finalize")
+            submit.assert_called_once()
+        self.assertEqual(len(list(p.glob("judgments-*.json"))),1)
+
 if __name__=="__main__":
     unittest.main()
