@@ -6,7 +6,7 @@ from pathlib import Path
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp import types
-from runner import Runner
+from runner import Runner, UploadError
 
 server = Server("job-search")
 runner = Runner(Path(os.environ.get("JOB_SEARCH_DATA", "~/.job-search-mcp")).expanduser(),
@@ -29,7 +29,7 @@ def tool(name, description, props, required, read_only=False, meta=None):
 
 TOOLS = [
     tool("health_check","Check configured harness and file host policy; does not claim site reachability.",{},[],True),
-    tool("upload_inputs","Store user-authorized HTML files privately and record SHA256; applied names and actual Notion scope required.",
+    tool("upload_inputs","Upload attached HTML via ChatGPT file parameters, not bare IDs or local paths. Scope: 지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N using actual counts.",
          {"files":{"type":"array","items":FILE,"minItems":1,"maxItems":30},
           "applied":{"type":"array","items":STR},"notion_scope":STR},
          ["files","applied","notion_scope"],meta={"openai/fileParams":["files"]}),
@@ -50,7 +50,7 @@ async def list_tools():
 def call(name,a):
     if name=="health_check":
         return {"harness_present":runner.harness.is_file(),"file_hosts_configured":bool(runner.hosts-{""}),
-                "network_verified":False,"deployment":"single-tenant prototype"}
+                "network_verified":False,"deployment":"single-tenant prototype","upload_protocol":"file-object-v2"}
     if name=="upload_inputs":
         return runner.upload(a["files"],a["applied"],a["notion_scope"])
     if name=="start_pipeline":
@@ -71,7 +71,11 @@ async def call_tool(name,arguments):
     try:
         result = await asyncio.to_thread(call,name,arguments or {})
         return types.CallToolResult(content=[types.TextContent(type="text",text=json.dumps(result,ensure_ascii=False))])
-    except Exception:
+    except UploadError as exc:
+        return types.CallToolResult(isError=True,content=[types.TextContent(type="text",text=json.dumps({"error":exc.code,"message":str(exc),**exc.details},ensure_ascii=False))])
+    except Exception as exc:
+        import logging
+        logging.getLogger("job-search").error("Tool %s failed (%s)", name, type(exc).__name__)
         return types.CallToolResult(isError=True,content=[types.TextContent(type="text",text="Job-search operation failed. Check status, arguments and operator logs. No success inferred.")])
 
 async def main():
