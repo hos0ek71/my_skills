@@ -182,7 +182,7 @@ class Runner:
         missing = [name for name in scripts if not (root / name).is_file()]
         return {"harness_present": self.harness.is_file(), "file_hosts_configured": bool(self.hosts),
                 "network_verified": False, "deployment": "single-tenant prototype",
-                "upload_protocol": "file-object-v2", "diagnostics_version": 4,
+                "upload_protocol": "file-object-v2", "diagnostics_version": 5,
                 "python_version": sys.version.split()[0], "python_supported": sys.version_info >= (3, 10),
                 "dependencies": packages, "missing_scripts": missing,
                 "dependencies_ready": all(x["installed"] for x in packages.values())}
@@ -243,7 +243,83 @@ class Runner:
                     state["harness"]["listing_rows"] = sum(1 for _ in csv.DictReader(handle))
             if state["harness"]["collection"] is None and steps.get("collect",{}).get("status")=="verified":
                 state["harness"]["collection"] = json.loads((p/"work/summary.json").read_text()).get("statuses")
+        state["run_id"] = run_id
+        state["workflow"] = self.next_action(state)
         return state
+
+    @staticmethod
+    def next_action(state):
+        status = state["status"]
+        h = state.get("harness", {})
+        if status == "uploaded":
+            action = "advance_pipeline"
+        elif status in {"queued","running","uploading"}:
+            action = "advance_pipeline"
+        elif status == "awaiting_judgments" or h.get("can_retry_finalize"):
+            action = "review_and_submit_judgments"
+        elif h.get("can_repair_pack"):
+            action = "advance_pipeline"
+        elif status in {"complete","partial"}:
+            action = "download_and_verify"
+        else:
+            action = "inspect_execution_log"
+        return {"next_action":action, "server_terminal":status in {"complete","partial"},
+                "delivery_verified":False, "requires_client":action in {"review_and_submit_judgments","download_and_verify","inspect_execution_log"},
+                "blocked":status=="failed" and action=="inspect_execution_log"}
+
+    def advance(self, run_id, judgments=None, wait_seconds=8):
+        """Idempotent continuation; never invent judgments or claim client delivery."""
+        import time
+        if type(wait_seconds) is not int or not 0 <= wait_seconds <= 10:
+            raise UploadError("INVALID_WAIT","wait_seconds must be 0–10")
+        with self.lock:
+            s = self.status(run_id)
+            status = s["status"]
+            h = s.get("harness",{})
+            if status == "uploaded":
+                self.enqueue(run_id,"start")
+            elif h.get("can_repair_pack"):
+                self.enqueue(run_id,"repair_pack")
+            elif (status=="awaiting_judgments" or h.get("can_retry_finalize")) and judgments is not None:
+                try:
+                    self.enqueue(run_id,"finalize",judgments)
+                except UploadError as exc:
+                    if exc.code != "INVALID_JUDGMENTS":
+                        raise
+                    return {**self.status(run_id),"validation":{"valid":False,"errors":exc.details.get("errors",[])}}
+            elif judgments is not None and status not in {"queued","running","complete","partial"}:
+                raise UploadError("FINALIZATION_BLOCKED","Run is not ready for judgments",run_id=run_id)
+        deadline = time.monotonic()+wait_seconds
+        while True:
+            s = self.status(run_id)
+            if s["status"] not in {"queued","running"} or time.monotonic() >= deadline:
+                break
+            time.sleep(min(0.25,max(0,deadline-time.monotonic())))
+        if s["workflow"]["next_action"]=="review_and_submit_judgments":
+            s["review_files"]=self.outputs(run_id)
+        elif s["workflow"]["next_action"]=="download_and_verify":
+            s["result_files"]=self.outputs(run_id,True)
+        elif s["workflow"]["blocked"]:
+            s["diagnostic"]=self.execution_log(run_id)
+        return s
+
+    def begin(self, files, applied, scope, wait_seconds=8):
+        if type(wait_seconds) is not int or not 0 <= wait_seconds <= 10:
+            raise UploadError("INVALID_WAIT","wait_seconds must be 0–10")
+        uploaded=self.upload(files,applied,scope)
+        return self.advance(uploaded["run_id"],wait_seconds=wait_seconds)
+
+    def list_runs(self):
+        """Recover persisted IDs after a chat disconnect; no signed URLs or content."""
+        with self.lock:
+            paths=sorted(self.root.glob("*/state.json"),key=lambda p:p.stat().st_mtime,reverse=True)
+            result=[]
+            for p in paths[:MAX_RUNS]:
+                s=self.state(p.parent)
+                result.append({"run_id":p.parent.name,"status":s["status"],
+                    "files":[f["original_name"] for f in s.get("files",[])],
+                    "phase":s.get("phase")})
+            return result
 
     def validate_judgments(self, run_id, judgments):
         from datetime import datetime
