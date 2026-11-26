@@ -28,6 +28,9 @@ def tool(name, description, props, required, read_only=False, meta=None):
         _meta=meta)
 
 TOOLS = [
+    tool("begin_pipeline","Upload authorized attached HTML and immediately queue build/collect/pack. Continue with advance_pipeline until review or delivery.",{"files":{"type":"array","items":FILE,"minItems":1,"maxItems":30},"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["files","applied","notion_scope"],meta={"openai/fileParams":["files"]}),
+    tool("advance_pipeline","Continue existing run by its state: start, bounded wait, pack repair, validate and finalize supplied judgments, or verified result metadata. Does not invent AI judgments or verify client delivery.",{"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}},"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["run_id"]),
+    tool("list_runs","List persisted run IDs and filenames for explicit recovery; no posting content.",{},[],True),
     tool("health_check","Check Python, installed dependencies, harness scripts and file host policy; does not claim site reachability.",{},[],True),
     tool("upload_inputs","Upload attached HTML via ChatGPT file parameters, not bare IDs or local paths. Scope: 지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N using actual counts.",
          {"files":{"type":"array","items":FILE,"minItems":1,"maxItems":30},
@@ -51,6 +54,12 @@ async def list_tools():
     return TOOLS
 
 def call(name,a):
+    if name=="begin_pipeline":
+        return runner.begin(a["files"],a["applied"],a["notion_scope"],a.get("wait_seconds",8))
+    if name=="advance_pipeline":
+        return runner.advance(a["run_id"],a.get("judgments"),a.get("wait_seconds",8))
+    if name=="list_runs":
+        return runner.list_runs()
     if name=="health_check":
         return runner.health()
     if name=="upload_inputs":
