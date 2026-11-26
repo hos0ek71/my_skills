@@ -2,7 +2,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from runner import Runner, download
+from runner import Runner, download, UploadError
 
 class RunnerTest(unittest.TestCase):
     def setUp(self):
@@ -46,6 +46,33 @@ class RunnerTest(unittest.TestCase):
         for url in ["http://files.example.org/x","https://127.0.0.1/x","https://other.example.org/x"]:
             with self.assertRaises(ValueError):
                 download({"download_url":url},{"files.example.org"},100)
+
+    def test_bare_file_id_has_actionable_error(self):
+        with self.assertRaises(UploadError) as err:
+            self.runner.upload(["file_123"], ["test"], self.scope)
+        self.assertEqual(err.exception.code, "FILE_REFERENCE_NOT_RESOLVED")
+
+    def test_scope_error_is_specific(self):
+        with self.assertRaises(UploadError) as err:
+            self.runner.upload(self.files, ["test"], "invalid")
+        self.assertEqual(err.exception.code, "INVALID_NOTION_SCOPE")
+
+    def test_missing_allowlist_reports_only_hostname(self):
+        self.runner.hosts.clear()
+        self.files[0]["download_url"] += "?secret=NEVER_EXPOSE"
+        with self.assertRaises(UploadError) as err:
+            self.runner.upload(self.files, ["test"], self.scope)
+        self.assertEqual(err.exception.code, "FILE_HOST_NOT_APPROVED")
+        self.assertEqual(err.exception.details, {"observed_host":"files.example.org"})
+        self.assertNotIn("NEVER_EXPOSE", str(err.exception))
+        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+
+    def test_bad_url_and_duplicate_error(self):
+        self.files[0]["download_url"] = "https://user:secret@files.example.org/x"
+        with self.assertRaises(UploadError) as err:
+            self.runner.upload(self.files, ["test"], self.scope)
+        self.assertEqual(err.exception.code, "INVALID_FILE_URL")
+        self.assertNotIn("secret", str(err.exception))
 
     def test_path_traversal_rejected(self):
         with self.assertRaises(ValueError):
