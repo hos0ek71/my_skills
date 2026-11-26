@@ -97,7 +97,8 @@ class RunnerTest(unittest.TestCase):
             ns=runpy.run_path(str(root/"rank-companies/scripts/pack_batches.py"))
             heading=ns["safe_heading"](2,"회사","전산 운영 담당자 채용")
             self.assertTrue(heading.startswith("### #2 "))
-            self.assertNotIn("담당자 채용",heading)
+            self.assertIn("담당자 채용",heading)
+            self.assertNotIn("010-1234-5678", ns["safe_heading"](2,"회사","담당자 010-1234-5678"))
         finally:
             sys.path[:]=original
 
