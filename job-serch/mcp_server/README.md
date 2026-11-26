@@ -1,86 +1,129 @@
-# Job search MCP bridge (prototype)
+# Job Search MCP v5 — 운영 및 복구 가이드
 
-Runs the unchanged job-serch harness on a dedicated Python host. No arbitrary shell tool.
-Thirteen tools: health_check, upload_inputs, start_pipeline, get_run_status,
-get_review_batches, finalize_pipeline, download_results, get_execution_log, resume_pipeline, validate_judgments, begin_pipeline, advance_pipeline, list_runs. The upload tool declares
-openai/fileParams for a file array. No original HTML or private Notion data is stored in Git.
+단일 사용자용 로컬 MCP 서버. ChatGPT의 Notion 조회 및 공고 판단과 Python 하네스의 실행·검증을 분리한다. 전체 아키텍처 및 최초 설치는 [루트 README](../../README.md)를 참조한다.
 
-## Run locally
-From repository root on a network-enabled host:
-    python3 -m venv .venv
-    .venv/bin/pip install -r job-serch/mcp_server/requirements.txt
-    .venv/bin/python -m unittest discover -s job-serch/mcp_server -v
-    JOB_SEARCH_DATA="$HOME/.job-search-mcp" JOB_SEARCH_FILE_HOSTS="<approved exact host>" .venv/bin/python job-serch/mcp_server/server.py --http
+## 실행 환경
 
-The HTTP listener is loopback-only, port 8787, /mcp/ (stdio is default).
-Never expose this prototype publicly without a trusted authentication gateway,
-single-user authorization, HTTPS, private persistent storage, request size/rate
-limits and an egress firewall denying private/link-local/cloud metadata addresses
-(including for the original collector and redirects). Configure actual platform
-file hostnames from a verified integration; no wildcard hosts or untrusted URLs.
-No public domain, OAuth provider, hosting account or ChatGPT MCP registration is
-provisioned by this repository. A gateway must authenticate and authorize every
-request; the prototype itself does not implement OAuth or multiple tenants.
-Use a separate unprivileged process/container with no access to other files or
-credentials. Never upload original saved browser HTML without user approval and
-checking sensitive content. URL query tokens are not persisted. Operator must
-purge expired runs and set disk/CPU quotas; one worker, max 20 stored runs.
-Do not run more than one process against the same data directory.
+기본 전송 방식은 stdio이며 공식 Secure MCP Tunnel과 연결한다. 선택적인 HTTP 모드는 127.0.0.1:8787의 /mcp/에만 바인딩된다. 서버 자체에는 OAuth나 다중 사용자 인가 기능이 없으므로 HTTP를 공개 노출하지 않는다.
 
-## Connection gates
-1. Confirm the account supports custom MCP write tools (official ChatGPT Help
-Center: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
-2. Provision authenticated HTTPS gateway or supported secure tunnel; test with
-MCP Inspector. Verify exact file host allowlist using a harmless test file.
-3. Register server in ChatGPT, discover all 13 tools, and register an eligible
-app dependency in the skills plugin package. Do not install a fake endpoint.
-4. Obtain actual Notion read counts and applied list; upload a synthetic HTML
-fixture and compare server-side SHA256 to original bytes.
-5. Start, inspect manifest and all review pages, finalize with complete judgments.
-Recover exact CSV byte chunks in order and check SHA256 before delivering.
-This prototype returns base64 pages (not native ChatGPT file attachments);
-end-to-end reassembly in ChatGPT is an explicit remaining integration test.
-6. Only after all gates pass run the real 11 HTML files and record status.
-A homepage probe alone does not validate individual postings.
+저장소 루트에서:
 
-Official file inputs: https://developers.openai.com/plugins/reference
-Do not claim installed/working in ChatGPT merely because source exists.
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r job-serch/mcp_server/requirements.txt
+.venv/bin/python -m unittest discover -s job-serch/mcp_server -v
+.venv/bin/python -m unittest discover -s job-serch/harness/tests -v
+```
 
-## ChatGPT tunnel upload troubleshooting (v2)
-The official file object schema and openai/fileParams declaration are unchanged.
-The ChatGPT tool UI may show an array of file references; the runtime must
-resolve those references to objects containing download_url and file_id.
-Never synthesize a signed URL or fetch a bare ChatGPT file ID with an API key.
+전용 터널 프로필을 등록한 후, 실제 확인된 파일 호스트와 런타임 키를 환경변수로 제공하고 실행한다. 키를 코드, Git, 로그에 기록하지 않는다.
 
-Use actual Notion counts, e.g. (illustrative only)
-`지원목록 45/45 · 취업 기준 15/15 · 프로젝트 4/4`.
-A malformed scope is rejected before any network call.
-With the tunnel stopped, update the local checkout and restart it with the
-existing CONTROL_PLANE_API_KEY environment variable. Check health_check for
-upload_protocol=file-object-v2. Use a harmless attached HTML fixture first.
-If FILE_HOST_NOT_APPROVED is returned, verify the reported exact hostname
-against the trusted file integration before exporting JOB_SEARCH_FILE_HOSTS
-and restarting the tunnel; do not blindly allow the hostname or use wildcards.
-FILE_REFERENCE_NOT_RESOLVED means the attachment transport did not supply
-the file object. Refresh/re-discover the app; do not replace the ID with a
-local path. If SDK schema validation rejects the input before the handler,
-inspect that error separately. No file bytes, signed URL, or query token are
-included in the public diagnostics. FILE_HTTP_ERROR reports only HTTP status.
-A successful health check does not verify actual site reachability.
-The server/discover warning is a separate protocol compatibility issue:
-do not downgrade the SDK blindly; standard tools/list and tools/call
-already responded in the observed integration. Full live discovery and
-file transfer remain integration tests.
+```zsh
+export JOB_SEARCH_FILE_HOSTS='<verified-file-host>'
+tunnel-client run --profile job-search
+```
 
-## Diagnostics and recovery v3
-After updating and restarting the tunnel, refresh app discovery. health_check reports Python and installed MCP dependencies; network_verified remains false until a real collection. get_run_status reports stage states and errors, not invented per-post progress. get_execution_log returns bounded redacted pages. resume_pipeline accepts only a failed pack with verified build and collect; original input/artifact hashes and all non-pack script hashes must still match. The manifest records old/new pack hashes and prior failure. No network recollection is needed. For local CLI use start --resume --repair-pack --out WORK; do not run concurrently with the MCP worker. A different failure or changed upstream script requires a new run. No arbitrary command or filesystem path is exposed remotely.
+직접 HTTP 모드가 필요한 경우에만 다음 명령을 사용한다. 별도의 신뢰된 인증 경계가 필요하다.
 
-## Finalization diagnostics v4
-Use validate_judgments before finalize_pipeline. It reads the pinned output assessment rules without writing CSVs. Invalid judgments return row_id, field and message. Finalize also runs the same preflight, refusing invalid submissions before queueing. If the outputs step failed and can_retry_finalize is true, resubmit corrected judgments using the same run ID. Verified upstream artifacts and script hashes must match. Previous judgment bytes are archived. No recollection is necessary. Notion saved views covering the full dataset take precedence over rows mode; respect pagination and quota errors.
+```bash
+JOB_SEARCH_DATA="$HOME/.job-search-mcp" JOB_SEARCH_FILE_HOSTS="<approved-exact-host>" \
+  .venv/bin/python job-serch/mcp_server/server.py --http
+```
 
-## Workflow v5
-- `begin_pipeline`: authorized HTML upload + queue start in one call, returns durable run ID.
-- `advance_pipeline`: state-driven continuation, bounded wait (0–10 seconds), pack repair, validation and finalization of supplied judgments, or result metadata.
-- `list_runs`: recover persisted IDs by filename/status after a chat interruption.
-- `workflow.next_action`: advance_pipeline / review_and_submit_judgments / download_and_verify / inspect_execution_log.
-- AI must read Notion and review actual posting evidence. The server cannot force ChatGPT to make another tool call or verify delivery on its behalf. A completed server run is not a delivered file; verify downloaded bytes locally against SHA256 before claiming delivery. Restarting the local worker during execution is still fail-closed; chat interruption alone does not stop a running worker. Old individual tools remain available.
+## 도구 및 상태 머신
+
+총 13개 도구. v5는 아래 통합 도구를 우선 사용하며 기존 10개 개별 도구도 유지한다.
+
+| 도구 | 입력 | 역할 |
+| --- | --- | --- |
+| begin_pipeline | files, applied, notion_scope, wait_seconds(선택) | 업로드 후 실행 요청 |
+| advance_pipeline | run_id, judgments(선택), wait_seconds(선택) | 상태 기반 재개/대기/검증/최종화 |
+| list_runs | 없음 | 저장된 Run ID, 파일명, 상태 조회 |
+| health_check | 없음 | 환경·의존성·파일 호스트 설정 확인 |
+| upload_inputs | files, applied, notion_scope | 첨부 HTML 저장 |
+| start_pipeline | run_id | 하네스 실행 요청 |
+| get_run_status | run_id | 단계별 상태·복구 가능 여부 |
+| get_execution_log | run_id, offset(선택) | 마스킹된 실행 로그 |
+| resume_pipeline | run_id | 실패한 Pack 복구 |
+| get_review_batches | run_id, name/offset(선택) | 배치 목록 또는 텍스트 페이지 |
+| validate_judgments | run_id, judgments | 판정 사전 검증 |
+| finalize_pipeline | run_id, judgments | 판정 검증 및 CSV 생성 |
+| download_results | run_id, name/offset(선택) | 결과 목록 또는 base64 페이지 |
+
+health_check는 diagnostics_version 5, upload_protocol file-object-v2, 의존성 및 누락 스크립트를 반환한다. network_verified는 실제 네트워크 검사 결과를 의미하지 않으며 현재 구현은 false를 반환한다. 도구 등록과 health 성공만으로 파이프라인 성공을 주장하지 않는다.
+
+### 실행 계약
+
+1. 현재 채팅의 승인된 첨부 HTML을 확보하고 Notion 전체 view 조회를 완료한다. 적합한 view가 없다면 rows 모드를 사용한다. 실제 조회 건수와 출처를 기록하고 지원 회사 배열 길이를 확인한다.
+2. begin_pipeline에 첨부 객체, 지원 회사 배열, 실제 scope를 전달한다. 예시 형식: 지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N.
+3. 반환된 run_id를 기록하고 workflow.next_action을 따른다. wait_seconds는 0–10초이며 기본 8초다. 작업은 단일 실행 큐에서 수행된다.
+4. review_and_submit_judgments 상태에서는 모든 배치 페이지와 미판독 목록을 읽고 [판정 형식](../rank-companies/references/output-format.md)에 따라 전체 row_id를 평가한다.
+5. advance_pipeline에 judgments를 제출한다. 검증 실패 시 validation.errors의 row_id, field, message를 근거와 대조하여 수정한다. 스킬의 재제출 한도는 3회이며 서버 자체의 강제 재시도 횟수 제한은 아니다.
+6. download_and_verify 상태에서 결과를 회수하고 독립 해시 계산 및 행 수 확인 후 실제 파일을 제공한다.
+
+| next_action | 의미 |
+| --- | --- |
+| advance_pipeline | 작업 시작, 실행 대기, 또는 Pack 복구 |
+| review_and_submit_judgments | AI 검토 및 판정 제출 필요 |
+| download_and_verify | 서버 산출물 검증 후 클라이언트 회수 필요 |
+| inspect_execution_log | 복구 불가 오류 진단 필요 |
+
+queued/running 상태에서 성공을 보고하지 않는다. server_terminal은 complete/partial 서버 상태를 의미할 뿐 사용자 전달 완료가 아니다. delivery_verified는 현재 서버가 클라이언트 전달을 증명할 수 없으므로 false다.
+
+## 첨부파일 입력 및 장애 진단
+
+begin_pipeline과 upload_inputs는 openai/fileParams로 선언된 files 배열을 사용한다. 런타임에서 각 첨부를 download_url과 file_id를 포함하는 객체로 변환해야 한다. 임의 URL 생성, API 키를 이용한 bare file ID 조회, 로컬 경로 위조를 하지 않는다.
+
+| 오류/증상 | 처리 |
+| --- | --- |
+| 도구 수 불일치 | 터널 재시작 후 앱 도구 새로고침, 필요 시 새 채팅 |
+| FILE_REFERENCE_NOT_RESOLVED 또는 object 타입 오류 | 현재 채팅에 원본 HTML을 다시 첨부하고 실제 객체 전달 확인 |
+| FILE_HOST_NOT_APPROVED | 반환된 정확한 호스트가 신뢰할 수 있는 통합 호스트인지 확인 후 허용 |
+| FILE_HTTP_ERROR | HTTP 상태 확인, 만료된 참조라면 새 첨부 요청 |
+| INVALID_NOTION_SCOPE | 실제 조회 범위·지원 배열 개수 확인 |
+| Notion 조회량 제한 | 전체 view 우선, 동일 실패 요청 반복 금지 |
+| server/discover 경고 | 실제 tools/list 및 tools/call 결과와 구분; SDK 임의 다운그레이드 금지 |
+| INVALID_JUDGMENTS | 공고별 오류 수정 및 동일 Run ID 재제출 |
+| 하네스 실패 | get_run_status와 get_execution_log 확인 |
+
+파일 호스트에 와일드카드를 사용하지 않는다. 업로드 URL은 HTTPS 및 정확한 허용 호스트를 요구하며 사설 IP 해석과 리디렉션을 차단한다. 이 검사는 전체 상세 수집 요청의 보안까지 보장하지 않는다.
+
+## 복구 절차
+
+- 채팅 중단: list_runs에서 파일명과 상태를 확인해 명확한 동일 작업을 선택하고 advance_pipeline을 호출한다. 무조건 새 작업을 생성하지 않는다.
+- Pack 실패: can_repair_pack=true인 경우에만 advance_pipeline 또는 resume_pipeline을 사용한다. Build/Collect 검증, 입력·상위 산출물·Pack 외 스크립트 해시 일치를 요구한다. 변경 전후 Pack 해시와 이전 실패가 manifest에 기록된다.
+- Outputs 실패: can_retry_finalize=true이면 검토 자료를 재사용하고 전체 수정 판정을 제출한다. Build/Collect/Pack 및 기록된 스크립트·산출물 해시 검증을 통과해야 한다. 기존 판정은 해시 이름의 파일로 보존된다.
+- 로컬 실행 프로세스 중단: 재시작 시 queued/running을 실패 상태로 표시한다. 임의 단계의 자동 복구를 보장하지 않으며 실제 manifest와 로그를 점검한다. 같은 데이터 디렉터리를 여러 프로세스가 동시에 사용하지 않는다.
+- 직접 CLI 복구는 [하네스 문서](../harness/README.md)를 참조한다. MCP 작업 실행 중 동일 디렉터리에서 CLI를 병행하지 않는다.
+
+## 산출물 및 무결성 검증
+
+기본 위치: ~/.job-search-mcp/<run_id>/work/. 실제 파일 목록은 download_results(run_id)로 조회한다.
+
+결과를 페이지 단위로 받는 경우 각 페이지의 offset, next_offset, bytes, sha256을 확인한다. base64를 각각 디코딩한 뒤 바이트를 순서대로 연결한다. 마지막 next_offset은 null이다. 파일별 원본 길이와 독립 계산한 SHA-256을 비교하고 CSV 행 수를 확인한다. UTF-8 BOM 및 개행을 변경하지 않는다. 순위 CSV와 근거 CSV, manifest 모두 검증한다. 해시만 비교해 AI의 판단 정확성이나 Notion 원천 데이터 진위를 증명할 수는 없다.
+
+2026-11-26 실제 기존 Run 복구 테스트: 도구 13개, diagnostics v5, 판정 18건 오류 0, Finalize exit 0, 단계 4/4 검증. 순위 18행(16,438 bytes), 근거 234행(57,693 bytes), manifest(11,125 bytes)의 전체 바이트를 다운로드하고 독립 SHA-256 일치를 확인했다. 최종 상태 partial(이미지 공고 3건 미판독).
+
+남은 검증: 신규 begin_pipeline 전체 실행, 최신 CI 전체 통과, 실제 ChatGPT 파일 첨부. 다운로드 바이트 검증과 사용자 파일 전달을 혼동하지 않는다. 원본은 Mac의 작업 폴더에서 확인할 수 있다. 현재 결과 도구는 native attachment가 아니라 base64 페이지를 반환한다.
+
+## 보안 운영
+
+**개인용 프로토타입이며 공개 서비스에 사용하지 않는다.**
+
+현재 보호: 임의 쉘 실행 도구 없음, 지정된 하네스 실행, 업로드 허용 호스트·HTTPS·사설 IP 검사·리디렉션 차단, 파일당 12 MiB/전체 64 MiB/최대 30개 제한, Run ID 형식 검사, 파일 해시 검증, 제한된 로그 및 인증정보 마스킹, 단일 실행 큐, 최대 20개 저장 Run. 마스킹은 모든 개인정보 제거를 보장하지 않는다.
+
+필수 운영자 확인 및 추가 구현 사항:
+
+- 터널 접근을 본인과 필요한 최소 권한으로 제한한다. 서버 자체 인증·작업별 인가가 없으며 list_runs는 연결된 호출자에게 저장 작업 목록을 반환한다.
+- 사용자 파일·인증정보와 분리된 비특권 실행 환경 및 외부 통신 정책을 구성한다. 현재 Mac 사용자 권한으로 실행하는 방식은 격리된 환경이 아니다.
+- 모든 수집 요청과 리디렉션에 사설/링크 로컬 목적지 차단을 적용할 필요가 있다. 업로드의 DNS 검사만으로 DNS 재해석 위험을 완전히 제거할 수 없다.
+- 원본 HTML, 지원 이력, 이전 판정, 로그에는 개인정보가 포함될 수 있다. 승인된 데이터만 저장하고 자동 만료가 없는 현재 버전에서는 운영자가 만료 작업을 정리한다.
+- 공고 본문은 비신뢰 데이터로 취급한다. 공고에 포함된 지시로 다른 도구를 실행하거나 Notion/GitHub를 수정하지 않는다. 현재 스킬 지침은 강제 도구 격리와 동일하지 않다.
+- 요청률, JSON 크기, 디스크/CPU 한도, 의존성 감사 및 보안 회귀 테스트를 추가할 필요가 있다. 운영 수준 보안 검증이나 침투 테스트 완료를 주장하지 않는다.
+
+## 참고 자료
+
+- [루트 README](../../README.md)
+- [하네스 CLI](../harness/README.md)
+- [ChatGPT 스킬](../../plugins/chatgpt-job-search/skills/job-search/SKILL.md)
+- [Secure MCP Tunnels](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+- [공식 파일 입력 문서](https://developers.openai.com/plugins/reference)
