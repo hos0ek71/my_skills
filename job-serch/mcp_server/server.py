@@ -78,5 +78,28 @@ async def main():
     async with stdio_server() as (read,write):
         await server.run(read,write,server.create_initialization_options())
 
+def http_main():
+    import uvicorn
+    from contextlib import asynccontextmanager
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+    manager = StreamableHTTPSessionManager(app=server,stateless=True,json_response=True)
+    @asynccontextmanager
+    async def lifespan(app):
+        async with manager.run():
+            yield
+    async def handle(scope,receive,send):
+        await manager.handle_request(scope,receive,send)
+    app = Starlette(routes=[Mount("/mcp",app=handle)],lifespan=lifespan)
+    # Do not expose this listener directly. A trusted auth gateway/tunnel must front it.
+    uvicorn.run(app,host="127.0.0.1",port=8787,access_log=False)
+
 if __name__=="__main__":
-    asyncio.run(main())
+    import sys
+    if sys.argv[1:]==["--http"]:
+        http_main()
+    elif not sys.argv[1:]:
+        asyncio.run(main())
+    else:
+        raise SystemExit("usage: server.py [--http]")
