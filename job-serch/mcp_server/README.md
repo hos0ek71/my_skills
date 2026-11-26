@@ -1,8 +1,8 @@
 # Job search MCP bridge (prototype)
 
 Runs the unchanged job-serch harness on a dedicated Python host. No arbitrary shell tool.
-Seven tools: health_check, upload_inputs, start_pipeline, get_run_status,
-get_review_batches, finalize_pipeline, download_results. The upload tool declares
+Nine tools: health_check, upload_inputs, start_pipeline, get_run_status,
+get_review_batches, finalize_pipeline, download_results, get_execution_log, resume_pipeline. The upload tool declares
 openai/fileParams for a file array. No original HTML or private Notion data is stored in Git.
 
 ## Run locally
@@ -32,7 +32,7 @@ Do not run more than one process against the same data directory.
 Center: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
 2. Provision authenticated HTTPS gateway or supported secure tunnel; test with
 MCP Inspector. Verify exact file host allowlist using a harmless test file.
-3. Register server in ChatGPT, discover all 7 tools, and register an eligible
+3. Register server in ChatGPT, discover all 9 tools, and register an eligible
 app dependency in the skills plugin package. Do not install a fake endpoint.
 4. Obtain actual Notion read counts and applied list; upload a synthetic HTML
 fixture and compare server-side SHA256 to original bytes.
@@ -45,3 +45,32 @@ A homepage probe alone does not validate individual postings.
 
 Official file inputs: https://developers.openai.com/plugins/reference
 Do not claim installed/working in ChatGPT merely because source exists.
+
+## ChatGPT tunnel upload troubleshooting (v2)
+The official file object schema and openai/fileParams declaration are unchanged.
+The ChatGPT tool UI may show an array of file references; the runtime must
+resolve those references to objects containing download_url and file_id.
+Never synthesize a signed URL or fetch a bare ChatGPT file ID with an API key.
+
+Use actual Notion counts, e.g. (illustrative only)
+`지원목록 45/45 · 취업 기준 15/15 · 프로젝트 4/4`.
+A malformed scope is rejected before any network call.
+With the tunnel stopped, update the local checkout and restart it with the
+existing CONTROL_PLANE_API_KEY environment variable. Check health_check for
+upload_protocol=file-object-v2. Use a harmless attached HTML fixture first.
+If FILE_HOST_NOT_APPROVED is returned, verify the reported exact hostname
+against the trusted file integration before exporting JOB_SEARCH_FILE_HOSTS
+and restarting the tunnel; do not blindly allow the hostname or use wildcards.
+FILE_REFERENCE_NOT_RESOLVED means the attachment transport did not supply
+the file object. Refresh/re-discover the app; do not replace the ID with a
+local path. If SDK schema validation rejects the input before the handler,
+inspect that error separately. No file bytes, signed URL, or query token are
+included in the public diagnostics. FILE_HTTP_ERROR reports only HTTP status.
+A successful health check does not verify actual site reachability.
+The server/discover warning is a separate protocol compatibility issue:
+do not downgrade the SDK blindly; standard tools/list and tools/call
+already responded in the observed integration. Full live discovery and
+file transfer remain integration tests.
+
+## Diagnostics and recovery v3
+After updating and restarting the tunnel, refresh app discovery. health_check reports Python and installed MCP dependencies; network_verified remains false until a real collection. get_run_status reports stage states and errors, not invented per-post progress. get_execution_log returns bounded redacted pages. resume_pipeline accepts only a failed pack with verified build and collect; original input/artifact hashes and all non-pack script hashes must still match. The manifest records old/new pack hashes and prior failure. No network recollection is needed. For local CLI use start --resume --repair-pack --out WORK; do not run concurrently with the MCP worker. A different failure or changed upstream script requires a new run. No arbitrary command or filesystem path is exposed remotely.

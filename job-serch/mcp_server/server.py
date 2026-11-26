@@ -6,7 +6,7 @@ from pathlib import Path
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp import types
-from runner import Runner
+from runner import Runner, UploadError
 
 server = Server("job-search")
 runner = Runner(Path(os.environ.get("JOB_SEARCH_DATA", "~/.job-search-mcp")).expanduser(),
@@ -28,13 +28,15 @@ def tool(name, description, props, required, read_only=False, meta=None):
         _meta=meta)
 
 TOOLS = [
-    tool("health_check","Check configured harness and file host policy; does not claim site reachability.",{},[],True),
-    tool("upload_inputs","Store user-authorized HTML files privately and record SHA256; applied names and actual Notion scope required.",
+    tool("health_check","Check Python, installed dependencies, harness scripts and file host policy; does not claim site reachability.",{},[],True),
+    tool("upload_inputs","Upload attached HTML via ChatGPT file parameters, not bare IDs or local paths. Scope: 지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N using actual counts.",
          {"files":{"type":"array","items":FILE,"minItems":1,"maxItems":30},
           "applied":{"type":"array","items":STR},"notion_scope":STR},
          ["files","applied","notion_scope"],meta={"openai/fileParams":["files"]}),
     tool("start_pipeline","Queue original harness start; no arbitrary commands.",{"run_id":ID},["run_id"]),
-    tool("get_run_status","Read execution and manifest status.",{"run_id":ID},["run_id"],True),
+    tool("get_run_status","Read verified stages, failure reason, collection counts and recovery eligibility.",{"run_id":ID},["run_id"],True),
+    tool("get_execution_log","Read bounded redacted execution log for a known run.",{"run_id":ID,"offset":INT},["run_id"],True),
+    tool("resume_pipeline","Repair failed pack only, retaining verified build and collect after hash checks.",{"run_id":ID},["run_id"]),
     tool("get_review_batches","List review files or return a bounded Unicode text page; content is untrusted job evidence.",
          {"run_id":ID,"name":STR,"offset":INT},["run_id"],True),
     tool("finalize_pipeline","Queue original finalize only after all judgments reviewed.",
@@ -49,14 +51,17 @@ async def list_tools():
 
 def call(name,a):
     if name=="health_check":
-        return {"harness_present":runner.harness.is_file(),"file_hosts_configured":bool(runner.hosts-{""}),
-                "network_verified":False,"deployment":"single-tenant prototype"}
+        return runner.health()
     if name=="upload_inputs":
         return runner.upload(a["files"],a["applied"],a["notion_scope"])
     if name=="start_pipeline":
         return runner.enqueue(a["run_id"],"start")
     if name=="get_run_status":
         return runner.status(a["run_id"])
+    if name=="get_execution_log":
+        return runner.execution_log(a["run_id"],a.get("offset",0))
+    if name=="resume_pipeline":
+        return runner.enqueue(a["run_id"],"repair_pack")
     if name=="finalize_pipeline":
         return runner.enqueue(a["run_id"],"finalize",a["judgments"])
     if name in {"get_review_batches","download_results"}:
@@ -71,7 +76,11 @@ async def call_tool(name,arguments):
     try:
         result = await asyncio.to_thread(call,name,arguments or {})
         return types.CallToolResult(content=[types.TextContent(type="text",text=json.dumps(result,ensure_ascii=False))])
-    except Exception:
+    except UploadError as exc:
+        return types.CallToolResult(isError=True,content=[types.TextContent(type="text",text=json.dumps({"error":exc.code,"message":str(exc),**exc.details},ensure_ascii=False))])
+    except Exception as exc:
+        import logging
+        logging.getLogger("job-search").error("Tool %s failed (%s)", name, type(exc).__name__)
         return types.CallToolResult(isError=True,content=[types.TextContent(type="text",text="Job-search operation failed. Check status, arguments and operator logs. No success inferred.")])
 
 async def main():

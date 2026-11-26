@@ -2,7 +2,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from runner import Runner, download
+from runner import Runner, download, UploadError
 
 class RunnerTest(unittest.TestCase):
     def setUp(self):
@@ -47,9 +47,77 @@ class RunnerTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 download({"download_url":url},{"files.example.org"},100)
 
+    def test_bare_file_id_has_actionable_error(self):
+        with self.assertRaises(UploadError) as err:
+            self.runner.upload(["file_123"], ["test"], self.scope)
+        self.assertEqual(err.exception.code, "FILE_REFERENCE_NOT_RESOLVED")
+
+    def test_scope_error_is_specific(self):
+        with self.assertRaises(UploadError) as err:
+            self.runner.upload(self.files, ["test"], "invalid")
+        self.assertEqual(err.exception.code, "INVALID_NOTION_SCOPE")
+
+    def test_missing_allowlist_reports_only_hostname(self):
+        self.runner.hosts.clear()
+        self.files[0]["download_url"] += "?secret=NEVER_EXPOSE"
+        with self.assertRaises(UploadError) as err:
+            self.runner.upload(self.files, ["test"], self.scope)
+        self.assertEqual(err.exception.code, "FILE_HOST_NOT_APPROVED")
+        self.assertEqual(err.exception.details, {"observed_host":"files.example.org"})
+        self.assertNotIn("NEVER_EXPOSE", str(err.exception))
+        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+
+    def test_bad_url_and_duplicate_error(self):
+        self.files[0]["download_url"] = "https://user:secret@files.example.org/x"
+        with self.assertRaises(UploadError) as err:
+            self.runner.upload(self.files, ["test"], self.scope)
+        self.assertEqual(err.exception.code, "INVALID_FILE_URL")
+        self.assertNotIn("secret", str(err.exception))
+
     def test_path_traversal_rejected(self):
         with self.assertRaises(ValueError):
             self.runner.path("../secret")
+
+    def test_diagnostics_and_log(self):
+        result=self.runner.upload(self.files,["test"],self.scope)
+        p=self.runner.path(result["run_id"])
+        self.assertFalse(self.runner.execution_log(p.name)["available"])
+        (p/"execution.log").write_text("HARNESS BLOCKED: row_id 2\nhttps://example.org/?secret=hidden\n",encoding="utf-8")
+        result=self.runner.execution_log(p.name)
+        self.assertIn("row_id 2",result["text"])
+        self.assertNotIn("hidden",result["text"])
+        self.assertIn("dependencies",self.runner.health())
+
+    def test_pack_heading_preserves_id(self):
+        import runpy
+        import sys
+        root=Path(__file__).resolve().parents[1]
+        original=sys.path[:]
+        try:
+            ns=runpy.run_path(str(root/"rank-companies/scripts/pack_batches.py"))
+            heading=ns["safe_heading"](2,"회사","전산 운영 담당자 채용")
+            self.assertTrue(heading.startswith("### #2 "))
+            self.assertIn("담당자 채용",heading)
+            self.assertNotIn("010-1234-5678", ns["safe_heading"](2,"회사","담당자 010-1234-5678"))
+        finally:
+            sys.path[:]=original
+
+    def test_pack_validator_rejects_duplicate(self):
+        import runpy
+        ns=runpy.run_path(str(self.runner.harness))
+        p=Path(self.tmp.name)/"pack"
+        p.mkdir()
+        (p/"batches").mkdir()
+        (p/"nonit_titles.md").write_text("### #2 회사",encoding="utf-8")
+        (p/"unavailable.md").write_text("",encoding="utf-8")
+        (p/"batches/batch_01.md").write_text("### #2 회사",encoding="utf-8")
+        with self.assertRaises(ns["GateError"]):
+            ns["packed"](p,{2:{"status":"ok"}})
+
+    def test_repair_rejects_unverified_run(self):
+        result=self.runner.upload(self.files,["test"],self.scope)
+        with self.assertRaises(ValueError):
+            self.runner.enqueue(result["run_id"],"repair_pack")
 
 if __name__=="__main__":
     unittest.main()
