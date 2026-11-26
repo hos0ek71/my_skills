@@ -78,5 +78,45 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.runner.path("../secret")
 
+    def test_diagnostics_and_log(self):
+        result=self.runner.upload(self.files,["test"],self.scope)
+        p=self.runner.path(result["run_id"])
+        self.assertFalse(self.runner.execution_log(p.name)["available"])
+        (p/"execution.log").write_text("HARNESS BLOCKED: row_id 2\nhttps://example.org/?secret=hidden\n",encoding="utf-8")
+        result=self.runner.execution_log(p.name)
+        self.assertIn("row_id 2",result["text"])
+        self.assertNotIn("hidden",result["text"])
+        self.assertIn("dependencies",self.runner.health())
+
+    def test_pack_heading_preserves_id(self):
+        import runpy
+        import sys
+        root=Path(__file__).resolve().parents[1]
+        original=sys.path[:]
+        try:
+            ns=runpy.run_path(str(root/"rank-companies/scripts/pack_batches.py"))
+            heading=ns["safe_heading"](2,"회사","전산 운영 담당자 채용")
+            self.assertTrue(heading.startswith("### #2 "))
+            self.assertNotIn("담당자 채용",heading)
+        finally:
+            sys.path[:]=original
+
+    def test_pack_validator_rejects_duplicate(self):
+        import runpy
+        ns=runpy.run_path(str(self.runner.harness))
+        p=Path(self.tmp.name)/"pack"
+        p.mkdir()
+        (p/"batches").mkdir()
+        (p/"nonit_titles.md").write_text("### #2 회사",encoding="utf-8")
+        (p/"unavailable.md").write_text("",encoding="utf-8")
+        (p/"batches/batch_01.md").write_text("### #2 회사",encoding="utf-8")
+        with self.assertRaises(ns["GateError"]):
+            ns["packed"](p,{2:{"status":"ok"}})
+
+    def test_repair_rejects_unverified_run(self):
+        result=self.runner.upload(self.files,["test"],self.scope)
+        with self.assertRaises(ValueError):
+            self.runner.enqueue(result["run_id"],"repair_pack")
+
 if __name__=="__main__":
     unittest.main()
