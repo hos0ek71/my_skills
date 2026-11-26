@@ -182,7 +182,7 @@ class Runner:
         missing = [name for name in scripts if not (root / name).is_file()]
         return {"harness_present": self.harness.is_file(), "file_hosts_configured": bool(self.hosts),
                 "network_verified": False, "deployment": "single-tenant prototype",
-                "upload_protocol": "file-object-v2", "diagnostics_version": 3,
+                "upload_protocol": "file-object-v2", "diagnostics_version": 4,
                 "python_version": sys.version.split()[0], "python_supported": sys.version_info >= (3, 10),
                 "dependencies": packages, "missing_scripts": missing,
                 "dependencies_ready": all(x["installed"] for x in packages.values())}
@@ -233,6 +233,9 @@ class Runner:
             state["harness"]["can_repair_pack"] = (state["status"]=="failed" and m.get("status")=="failed"
                 and all(steps.get(k,{}).get("status")=="verified" for k in ("build","collect"))
                 and steps.get("pack",{}).get("status")=="failed")
+            state["harness"]["can_retry_finalize"] = (state["status"]=="failed" and m.get("status")=="failed"
+                and all(steps.get(k,{}).get("status")=="verified" for k in ("build","collect","pack"))
+                and steps.get("outputs",{}).get("status")=="failed")
             # Older manifests may not yet contain these top-level counts.
             if state["harness"]["listing_rows"] is None and steps.get("build",{}).get("status")=="verified":
                 import csv
@@ -241,6 +244,26 @@ class Runner:
             if state["harness"]["collection"] is None and steps.get("collect",{}).get("status")=="verified":
                 state["harness"]["collection"] = json.loads((p/"work/summary.json").read_text()).get("statuses")
         return state
+
+    def validate_judgments(self, run_id, judgments):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import runpy
+        with self.lock:
+            p = self.path(run_id)
+            s = self.state(p)
+            if s["status"] not in {"awaiting_judgments","failed"}:
+                raise ValueError("Validation requires completed collection and pack")
+            m = json.loads((p/"work/manifest.json").read_text())
+            ns = runpy.run_path(str(self.harness))
+            try:
+                errors = ns["validate_finalization"](p/"work",m,judgments,
+                    datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat(),True)
+            except (ValueError, OSError, KeyError, TypeError, ns["GateError"]) as exc:
+                raise UploadError("FINALIZATION_BLOCKED", self.safe_diagnostic(exc), run_id=run_id) from None
+            errors = [{**e,"message":self.safe_diagnostic(e["message"])} for e in errors]
+            return {"run_id":run_id,"valid":not errors,"errors":errors,
+                    "judgment_count":len(judgments) if isinstance(judgments,list) else None}
 
     def enqueue(self, run_id, phase, judgments=None):
         with self.lock:
@@ -267,8 +290,16 @@ class Runner:
                     raise ValueError("Applied hash mismatch")
                 args = ["start","--resume","--repair-pack","--out",str(p/"work")]
             elif phase == "finalize":
-                if s["status"] != "awaiting_judgments" or not isinstance(judgments,list):
+                if s["status"] not in {"awaiting_judgments","failed"} or not isinstance(judgments,list):
                     raise ValueError("Finalize requires completed start and judgments array")
+                validation = self.validate_judgments(run_id,judgments)
+                if not validation["valid"]:
+                    raise UploadError("INVALID_JUDGMENTS","Correct all listed errors and resubmit the same run.",run_id=run_id,errors=validation["errors"])
+                if (p/"judgments.json").is_file():
+                    previous=(p/"judgments.json").read_bytes()
+                    archive=p/("judgments-"+sha(previous)+".json")
+                    if not archive.exists():
+                        archive.write_bytes(previous)
                 save(p/"judgments.json", judgments)
                 args = ["finalize","--out",str(p/"work"),"--judgments",str(p/"judgments.json"),"--guro-estimate"]
             else:
@@ -302,7 +333,8 @@ class Runner:
         state = self.state(p)
         permitted = {"complete","partial"} if final else {"awaiting_judgments","complete","partial"}
         if state["status"] not in permitted:
-            raise ValueError("Output unavailable in current state")
+            if final or not self.status(run_id).get("harness",{}).get("can_retry_finalize"):
+                raise ValueError("Output unavailable in current state")
         work = p/"work"
         if final:
             m = json.loads((work/"manifest.json").read_text())
