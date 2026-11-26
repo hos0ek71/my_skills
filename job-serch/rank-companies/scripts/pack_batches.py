@@ -25,7 +25,10 @@ def title(row):
 
 def safe_heading(row_id, company, job_title):
     # Keep generated identity outside the privacy filter; never strip the row marker.
-    label = strip_personal(f"{company} | {job_title or '제목 미확인'}")
+    label = f"{company} | {job_title or '제목 미확인'}"
+    # Titles are job metadata, not contact lines. Redact actual contact values.
+    label = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "[이메일 제거]", label)
+    label = re.sub(r"0\d{1,2}[-.\s]?\d{3,4}[-.\s]?\d{4}", "[전화번호 제거]", label)
     label = " ".join(label.split()) or "[제목 정보 제거]"
     return f"### #{row_id} {label}"
 
@@ -69,7 +72,7 @@ def main():
     if included - candidates.keys():
         parser.error(f"제목 선별 후보에 없는 row_id: {sorted(included - candidates.keys())}")
 
-    (args.scratch / "nonit_titles.md").write_text("\n\n".join(candidates.values()), encoding="utf-8")
+    (args.scratch / "nonit_titles.md").write_text("\n\n".join(v for k,v in candidates.items() if k not in included), encoding="utf-8")
     (args.scratch / "unavailable.md").write_text("\n\n".join(unavailable), encoding="utf-8")
     batches = args.scratch / "batches"
     batches.mkdir(exist_ok=True)
