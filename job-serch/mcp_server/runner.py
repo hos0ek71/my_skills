@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import urllib.request
+import urllib.error
 from urllib.parse import urlsplit
 import uuid
 from datetime import datetime, timezone
@@ -28,31 +29,71 @@ def save(path, obj):
     temp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
     temp.replace(path)
 
+class UploadError(ValueError):
+    """A public diagnostic whose message/details never contain signed URLs or file bytes."""
+    def __init__(self, code, message, **details):
+        super().__init__(message)
+        self.code = code
+        self.details = details
+
+def file_host(file):
+    try:
+        url = urlsplit(file["download_url"])
+        host = url.hostname
+        if (url.scheme != "https" or not host or url.username is not None
+                or url.password is not None or url.port not in (None, 443)
+                or not re.fullmatch(r"[a-z0-9.-]{1,253}", host)):
+            raise ValueError()
+    except (KeyError, TypeError, ValueError):
+        raise UploadError("INVALID_FILE_URL", "Expected an HTTPS download URL without credentials.") from None
+    return host
+
+def validate_files(files):
+    if not isinstance(files, list) or not 1 <= len(files) <= 30:
+        raise UploadError("INVALID_FILE_COUNT", "Require 1–30 attached HTML files.")
+    ids = set()
+    for f in files:
+        if not isinstance(f, dict) or not all(isinstance(f.get(k), str) and f[k].strip()
+                                              for k in ("file_id", "download_url")):
+            raise UploadError("FILE_REFERENCE_NOT_RESOLVED",
+                              "ChatGPT must resolve the attachment to file_id and download_url; bare IDs and local paths cannot be used.")
+        if f["file_id"] in ids:
+            raise UploadError("DUPLICATE_FILE", "Each attachment must be distinct.")
+        ids.add(f["file_id"])
+        file_host(f)
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
-        raise ValueError("File download redirects are not permitted")
+        raise UploadError("FILE_REDIRECT_BLOCKED", "File download redirects are not permitted.")
 
 def download(file, hosts, limit):
-    url = urlsplit(file["download_url"])
-    if (url.scheme != "https" or url.hostname not in hosts or url.username
-            or url.password or url.port not in (None, 443)):
-        raise ValueError("File URL host not approved")
-    # Require a deployment egress firewall as an additional DNS-rebinding defense.
-    if any(not ipaddress.ip_address(x[4][0]).is_global
-           for x in socket.getaddrinfo(url.hostname, 443, type=socket.SOCK_STREAM)):
-        raise ValueError("Non-public file host")
+    host = file_host(file)
+    if host not in hosts:
+        raise UploadError("FILE_HOST_NOT_APPROVED", "Operator must verify and explicitly allow the exact file host.", observed_host=host)
+    # Require an egress firewall as an additional DNS-rebinding defense.
+    try:
+        addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        raise UploadError("FILE_DNS_FAILED", "Approved host could not be resolved.") from None
+    if not addresses or any(not ipaddress.ip_address(x[4][0]).is_global for x in addresses):
+        raise UploadError("NON_PUBLIC_FILE_HOST", "File host resolved to a non-public address.")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-    with opener.open(file["download_url"], timeout=30) as response:
-        data = response.read(limit + 1)
+    try:
+        with opener.open(file["download_url"], timeout=30) as response:
+            data = response.read(limit + 1)
+    except urllib.error.HTTPError as exc:
+        raise UploadError("FILE_HTTP_ERROR", "File download failed; a fresh attachment reference may be required.", http_status=exc.code) from None
+    except (OSError, urllib.error.URLError):
+        raise UploadError("FILE_NETWORK_ERROR", "Approved file host could not be reached.") from None
     if len(data) > limit or not data:
-        raise ValueError("File is empty or exceeds size limit")
+        raise UploadError("FILE_SIZE_LIMIT", "File is empty or exceeds the size limit.")
     return data
 
 class Runner:
     def __init__(self, root, hosts, fetch=download, harness=HARNESS):
         self.root = Path(root).resolve()
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.hosts = set(hosts)
+        self.hosts = {h.strip().lower() for h in hosts if h.strip()}
         self.fetch = fetch
         self.harness = Path(harness).resolve()
         self.pool = ThreadPoolExecutor(max_workers=1)
@@ -74,13 +115,21 @@ class Runner:
         return p
 
     def upload(self, files, applied, scope):
-        if not 1 <= len(files) <= 30 or len({f["file_id"] for f in files}) != len(files):
-            raise ValueError("Require 1–30 distinct HTML files")
+        validate_files(files)
         if not isinstance(applied, list) or not all(isinstance(n,str) and n.strip() for n in applied):
-            raise ValueError("Invalid applied names")
-        # Reuse original scope validator, not a weaker copy.
+            raise UploadError("INVALID_APPLIED", "Applied names must be a list of nonempty company names.")
+        # Reuse the original scope validator. Never fabricate Notion counts.
         import runpy
-        runpy.run_path(str(self.harness))["check_scope"](scope, len(applied))
+        try:
+            runpy.run_path(str(self.harness))["check_scope"](scope, len(applied))
+        except Exception:
+            raise UploadError("INVALID_NOTION_SCOPE",
+                              "Use actual counts: 지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N. Applied count must match.") from None
+        # Reject before creating a run; expose only the hostname, never the signed URL.
+        for f in files:
+            host = file_host(f)
+            if host not in self.hosts:
+                raise UploadError("FILE_HOST_NOT_APPROVED", "Operator must verify and explicitly allow the exact file host.", observed_host=host)
         with self.lock:
             if len(list(self.root.glob("*/state.json"))) >= MAX_RUNS:
                 raise ValueError("Run quota reached; operator must purge expired runs")
@@ -93,11 +142,11 @@ class Runner:
             for i, f in enumerate(files, 1):
                 name = f.get("file_name") or f"page-{i}.html"
                 if Path(name).suffix.lower() not in {".html",".htm"}:
-                    raise ValueError("Only HTML files accepted")
+                    raise UploadError("INVALID_FILE_TYPE", "Only .html and .htm files accepted.")
                 data = self.fetch(f, self.hosts, min(MAX_FILE, MAX_TOTAL-total))
                 total += len(data)
                 if total > MAX_TOTAL or not data:
-                    raise ValueError("Total upload limit exceeded")
+                    raise UploadError("FILE_SIZE_LIMIT", "Total upload limit exceeded.")
                 target = f"page-{i:03}.html"
                 (p / target).write_bytes(data)
                 records.append({"name":target,"original_name":Path(name).name,"bytes":len(data),"sha256":sha(data)})
@@ -105,9 +154,12 @@ class Runner:
             state = {"status":"uploaded","files":records,"scope":scope,"applied_sha256":sha((p/"applied.json").read_bytes())}
             save(p / "state.json", state)
             return {"run_id":p.name, **state}
+        except UploadError as exc:
+            save(p / "state.json", {"status":"failed","error":exc.code})
+            raise UploadError(exc.code, str(exc), run_id=p.name, **exc.details) from None
         except Exception:
-            save(p / "state.json", {"status":"failed","error":"Upload failed; no execution started"})
-            raise ValueError("Upload failed; check approved file host, file type and limits") from None
+            save(p / "state.json", {"status":"failed","error":"UPLOAD_FAILED"})
+            raise UploadError("UPLOAD_FAILED", "Upload failed before execution; inspect operator logs.", run_id=p.name) from None
 
     def state(self, p):
         return json.loads((p / "state.json").read_text())
