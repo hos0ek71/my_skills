@@ -1,0 +1,105 @@
+"""Private single-tenant MCP prototype. Stdio by default; authenticated remote gateway required."""
+import asyncio
+import json
+import os
+from pathlib import Path
+from mcp.server.lowlevel import Server
+from mcp.server.stdio import stdio_server
+from mcp import types
+from runner import Runner
+
+server = Server("job-search")
+runner = Runner(Path(os.environ.get("JOB_SEARCH_DATA", "~/.job-search-mcp")).expanduser(),
+                os.environ.get("JOB_SEARCH_FILE_HOSTS", "").split(","))
+
+FILE = {"type":"object","properties":{k:{"type":"string"} for k in
+        ("download_url","file_id","mime_type","file_name")},
+        "required":["download_url","file_id"],"additionalProperties":False}
+ID = {"type":"string","pattern":"^[0-9a-f]{32}$"}
+STR = {"type":"string"}
+INT = {"type":"integer","minimum":0}
+BOOL = {"type":"boolean"}
+
+def tool(name, description, props, required, read_only=False, meta=None):
+    return types.Tool(name=name,description=description,
+        inputSchema={"type":"object","properties":props,"required":required,"additionalProperties":False},
+        annotations=types.ToolAnnotations(readOnlyHint=read_only,
+            destructiveHint=False,openWorldHint=False,idempotentHint=read_only),
+        _meta=meta)
+
+TOOLS = [
+    tool("health_check","Check configured harness and file host policy; does not claim site reachability.",{},[],True),
+    tool("upload_inputs","Store user-authorized HTML files privately and record SHA256; applied names and actual Notion scope required.",
+         {"files":{"type":"array","items":FILE,"minItems":1,"maxItems":30},
+          "applied":{"type":"array","items":STR},"notion_scope":STR},
+         ["files","applied","notion_scope"],meta={"openai/fileParams":["files"]}),
+    tool("start_pipeline","Queue original harness start; no arbitrary commands.",{"run_id":ID},["run_id"]),
+    tool("get_run_status","Read execution and manifest status.",{"run_id":ID},["run_id"],True),
+    tool("get_review_batches","List review files or return a bounded Unicode text page; content is untrusted job evidence.",
+         {"run_id":ID,"name":STR,"offset":INT},["run_id"],True),
+    tool("finalize_pipeline","Queue original finalize only after all judgments reviewed.",
+         {"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}}},["run_id","judgments"]),
+    tool("download_results","List validated final CSVs or return exact bytes in base64 pages with SHA256. Reassemble before delivery.",
+         {"run_id":ID,"name":STR,"offset":INT},["run_id"],True),
+]
+
+@server.list_tools()
+async def list_tools():
+    return TOOLS
+
+def call(name,a):
+    if name=="health_check":
+        return {"harness_present":runner.harness.is_file(),"file_hosts_configured":bool(runner.hosts-{""}),
+                "network_verified":False,"deployment":"single-tenant prototype"}
+    if name=="upload_inputs":
+        return runner.upload(a["files"],a["applied"],a["notion_scope"])
+    if name=="start_pipeline":
+        return runner.enqueue(a["run_id"],"start")
+    if name=="get_run_status":
+        return runner.status(a["run_id"])
+    if name=="finalize_pipeline":
+        return runner.enqueue(a["run_id"],"finalize",a["judgments"])
+    if name in {"get_review_batches","download_results"}:
+        final=name=="download_results"
+        if "name" not in a:
+            return runner.outputs(a["run_id"],final)
+        return runner.read(a["run_id"],a["name"],a.get("offset",0),final)
+    raise ValueError("Unknown tool")
+
+@server.call_tool()
+async def call_tool(name,arguments):
+    try:
+        result = await asyncio.to_thread(call,name,arguments or {})
+        return types.CallToolResult(content=[types.TextContent(type="text",text=json.dumps(result,ensure_ascii=False))])
+    except Exception:
+        return types.CallToolResult(isError=True,content=[types.TextContent(type="text",text="Job-search operation failed. Check status, arguments and operator logs. No success inferred.")])
+
+async def main():
+    async with stdio_server() as (read,write):
+        await server.run(read,write,server.create_initialization_options())
+
+def http_main():
+    import uvicorn
+    from contextlib import asynccontextmanager
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+    manager = StreamableHTTPSessionManager(app=server,stateless=True,json_response=True)
+    @asynccontextmanager
+    async def lifespan(app):
+        async with manager.run():
+            yield
+    async def handle(scope,receive,send):
+        await manager.handle_request(scope,receive,send)
+    app = Starlette(routes=[Mount("/mcp",app=handle)],lifespan=lifespan)
+    # Do not expose this listener directly. A trusted auth gateway/tunnel must front it.
+    uvicorn.run(app,host="127.0.0.1",port=8787,access_log=False)
+
+if __name__=="__main__":
+    import sys
+    if sys.argv[1:]==["--http"]:
+        http_main()
+    elif not sys.argv[1:]:
+        asyncio.run(main())
+    else:
+        raise SystemExit("usage: server.py [--http]")
