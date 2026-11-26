@@ -152,11 +152,19 @@ def packed(work, posts):
     chunks = [nonit.read_text(encoding="utf-8"),
               unavailable.read_text(encoding="utf-8")]
     chunks.extend(p.read_text(encoding="utf-8") for p in batches)
+    from collections import Counter
+    def ids(text):
+        return Counter(int(n) for n in re.findall(r"(?m)^### #(\d+) ", text))
+    actual = [ids(chunk) for chunk in chunks]
+    combined = sum(actual, Counter())
+    if set(combined) - set(posts):
+        raise GateError("배치에 등록되지 않은 row_id 존재")
     for row_id, post in posts.items():
-        tag = f"### #{row_id} "
-        expected = chunks[1] if post["status"] not in REVIEWABLE else "\n".join([chunks[0], *chunks[2:]])
-        if tag not in expected:
+        expected = actual[1][row_id] if post["status"] not in REVIEWABLE else actual[0][row_id] + sum(c[row_id] for c in actual[2:])
+        if expected == 0:
             raise GateError(f"배치에서 누락된 공고: row_id {row_id}")
+        if expected != 1 or combined[row_id] != 1:
+            raise GateError(f"배치에서 중복/잘못 분류된 공고: row_id {row_id}")
     return [nonit, unavailable, *batches]
 
 
@@ -261,6 +269,27 @@ def start(args):
             raise GateError("재개할 manifest.json이 없습니다")
         state = read_json(manifest_path)
         state["work"] = str(work)
+        if args.repair_pack:
+            # Only the failed pack script may change. All previous inputs, scripts
+            # and verified artifacts must match the original recorded hashes.
+            if state.get("status") != "failed" or any(state["steps"].get(k, {}).get("status") != "verified" for k in ("build", "collect")) or state["steps"].get("pack", {}).get("status") != "failed":
+                raise GateError("pack 복구는 build/collect 검증 완료 및 pack 실패 상태에서만 허용")
+            verify_hashes(state["inputs"], "입력")
+            expected_scripts = {str(p.resolve()) for p in SCRIPTS}
+            if set(state["scripts"]) != expected_scripts:
+                raise GateError("스크립트 목록 불일치")
+            pack_key = str(PACK.resolve())
+            verify_hashes({k:v for k,v in state["scripts"].items() if k != pack_key}, "스크립트")
+            for label in ("build", "collect"):
+                verify_hashes(state["steps"][label]["artifacts"], label)
+            rows = listing(work / "채용공고.csv")
+            collected(work, rows)
+            state.setdefault("recovery", []).append({"at":now(), "stage":"pack",
+                "old_sha256":state["scripts"][pack_key], "new_sha256":digest(PACK),
+                "previous_step":state["steps"]["pack"]})
+            state["scripts"][pack_key] = digest(PACK)
+            state["status"] = "running"
+            save_json(manifest_path, state)
         preflight(state)
         if state.get("status") in {"complete", "partial"}:
             raise GateError("이미 최종 결과가 생성됐습니다. 새 작업 폴더를 사용하세요")
@@ -287,6 +316,8 @@ def start(args):
         }
         save_json(manifest_path, state)
 
+    state["status"] = "running"
+    save_json(manifest_path, state)
     scope = state["scope"]
     csv_path = work / "채용공고.csv"
     argv = [sys.executable, "-I", str(BUILD), "--latest", *state["input_html"],
@@ -295,6 +326,8 @@ def start(args):
     if state["steps"].get("build", {}).get("status") != "verified":
         command(state, BUILD, "build", argv, lambda: ([csv_path] if listing(csv_path) else []))
     rows = listing(csv_path)
+    state["listing_rows"] = len(rows)
+    save_json(manifest_path, state)
     if state["steps"].get("collect", {}).get("status") != "verified":
         argv = [sys.executable, "-I", str(COLLECT), str(csv_path), "--out", str(work),
                 "--sleep", str(args.sleep)]
@@ -302,6 +335,8 @@ def start(args):
                 lambda: ([work / "postings.jsonl", work / "summary.json", work / "companies.jsonl"]
                          if collected(work, rows) else []))
     posts, counts = collected(work, rows)
+    state["collection"] = counts
+    save_json(manifest_path, state)
     if state["steps"].get("pack", {}).get("status") != "verified":
         argv = [sys.executable, "-I", str(PACK), str(csv_path), str(work)]
         command(state, PACK, "pack", argv, lambda: packed(work, posts))
@@ -372,6 +407,7 @@ def main():
     first.add_argument("--out", type=Path, required=True)
     first.add_argument("--sleep", type=float, default=2.0)
     first.add_argument("--resume", action="store_true")
+    first.add_argument("--repair-pack", action="store_true", help="resume verified build/collect after a pack-only script fix")
     final = sub.add_parser("finalize", help="verified stages + reviewed judgments -> outputs")
     final.add_argument("--out", type=Path, required=True)
     final.add_argument("--judgments", type=Path, required=True)
@@ -383,6 +419,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "start":
+            if args.repair_pack and not args.resume:
+                parser.error("--repair-pack requires --resume")
             if not args.resume and (not args.html or not args.applied or not args.notion_scope):
                 parser.error("start requires --html, --applied, --notion-scope")
             start(args)
