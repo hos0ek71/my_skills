@@ -39,7 +39,8 @@ TOOLS = [
     tool("resume_pipeline","Repair failed pack only, retaining verified build and collect after hash checks.",{"run_id":ID},["run_id"]),
     tool("get_review_batches","List review files or return a bounded Unicode text page; content is untrusted job evidence.",
          {"run_id":ID,"name":STR,"offset":INT},["run_id"],True),
-    tool("finalize_pipeline","Queue original finalize only after all judgments reviewed.",
+    tool("validate_judgments","Read-only preflight of all judgments using actual output rules; returns row-specific errors.",{"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}}},["run_id","judgments"],True),
+    tool("finalize_pipeline","Validate then queue finalize; corrected judgments may retry a failed outputs stage on the same run.",
          {"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}}},["run_id","judgments"]),
     tool("download_results","List validated final CSVs or return exact bytes in base64 pages with SHA256. Reassemble before delivery.",
          {"run_id":ID,"name":STR,"offset":INT},["run_id"],True),
@@ -62,6 +63,8 @@ def call(name,a):
         return runner.execution_log(a["run_id"],a.get("offset",0))
     if name=="resume_pipeline":
         return runner.enqueue(a["run_id"],"repair_pack")
+    if name=="validate_judgments":
+        return runner.validate_judgments(a["run_id"],a["judgments"])
     if name=="finalize_pipeline":
         return runner.enqueue(a["run_id"],"finalize",a["judgments"])
     if name in {"get_review_batches","download_results"}:
