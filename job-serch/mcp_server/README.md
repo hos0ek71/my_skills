@@ -1,8 +1,8 @@
 # Job search MCP bridge (prototype)
 
 Runs the unchanged job-serch harness on a dedicated Python host. No arbitrary shell tool.
-Nine tools: health_check, upload_inputs, start_pipeline, get_run_status,
-get_review_batches, finalize_pipeline, download_results, get_execution_log, resume_pipeline. The upload tool declares
+Ten tools: health_check, upload_inputs, start_pipeline, get_run_status,
+get_review_batches, finalize_pipeline, download_results, get_execution_log, resume_pipeline, validate_judgments. The upload tool declares
 openai/fileParams for a file array. No original HTML or private Notion data is stored in Git.
 
 ## Run locally
@@ -32,7 +32,7 @@ Do not run more than one process against the same data directory.
 Center: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
 2. Provision authenticated HTTPS gateway or supported secure tunnel; test with
 MCP Inspector. Verify exact file host allowlist using a harmless test file.
-3. Register server in ChatGPT, discover all 9 tools, and register an eligible
+3. Register server in ChatGPT, discover all 10 tools, and register an eligible
 app dependency in the skills plugin package. Do not install a fake endpoint.
 4. Obtain actual Notion read counts and applied list; upload a synthetic HTML
 fixture and compare server-side SHA256 to original bytes.
@@ -74,3 +74,6 @@ file transfer remain integration tests.
 
 ## Diagnostics and recovery v3
 After updating and restarting the tunnel, refresh app discovery. health_check reports Python and installed MCP dependencies; network_verified remains false until a real collection. get_run_status reports stage states and errors, not invented per-post progress. get_execution_log returns bounded redacted pages. resume_pipeline accepts only a failed pack with verified build and collect; original input/artifact hashes and all non-pack script hashes must still match. The manifest records old/new pack hashes and prior failure. No network recollection is needed. For local CLI use start --resume --repair-pack --out WORK; do not run concurrently with the MCP worker. A different failure or changed upstream script requires a new run. No arbitrary command or filesystem path is exposed remotely.
+
+## Finalization diagnostics v4
+Use validate_judgments before finalize_pipeline. It reads the pinned output assessment rules without writing CSVs. Invalid judgments return row_id, field and message. Finalize also runs the same preflight, refusing invalid submissions before queueing. If the outputs step failed and can_retry_finalize is true, resubmit corrected judgments using the same run ID. Verified upstream artifacts and script hashes must match. Previous judgment bytes are archived. No recollection is necessary. Notion saved views covering the full dataset take precedence over rows mode; respect pagination and quota errors.
