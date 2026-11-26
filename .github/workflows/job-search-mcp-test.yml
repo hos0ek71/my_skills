@@ -39,8 +39,8 @@ jobs:
           cd job-serch/mcp_server
           python - <<'PY'
           from server import TOOLS
-          assert len(TOOLS)==9
-          assert {t.name for t in TOOLS} >= {'get_execution_log','resume_pipeline'}
+          assert len(TOOLS)==10
+          assert {t.name for t in TOOLS} >= {'get_execution_log','resume_pipeline','validate_judgments'}
           upload=next(t for t in TOOLS if t.name=="upload_inputs")
           assert upload.model_dump(by_alias=True)["_meta"]["openai/fileParams"]==["files"]
           assert upload.inputSchema["properties"]["files"]["items"]["required"]==["download_url","file_id"]
