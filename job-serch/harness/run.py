@@ -269,7 +269,7 @@ def start(args):
             raise GateError("재개할 manifest.json이 없습니다")
         state = read_json(manifest_path)
         state["work"] = str(work)
-        if args.repair_pack:
+        if getattr(args, "repair_pack", False):
             # Only the failed pack script may change. All previous inputs, scripts
             # and verified artifacts must match the original recorded hashes.
             if state.get("status") != "failed" or any(state["steps"].get(k, {}).get("status") != "verified" for k in ("build", "collect")) or state["steps"].get("pack", {}).get("status") != "failed":
