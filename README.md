@@ -48,7 +48,7 @@ ChatGPT는 Notion 조회와 공고별 판단을 담당하고, MCP 서버는 허�
 5. 모든 row_id에 근거 있는 판정을 작성 → `validate_judgments` → 오류 수정 및 재검증 → `finalize_pipeline` → `build_outputs.py` 및 검증.
 6. `download_results`로 결과 목록과 base64 페이지를 회수하여 원본 바이트를 복원하고 SHA-256 일치 확인 후 전달.
 
-### MCP 도구 10개
+### MCP 도구 13개
 
 | 도구 | 역할 |
 | --- | --- |
@@ -115,7 +115,7 @@ tunnel-client doctor --profile job-search
 tunnel-client run --profile job-search
 ```
 
-터널 실행 중 [ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 해당 터널을 선택해 앱을 등록하고 도구 10개를 확인한다. 테스트용 HTML로 파일 호스트를 확인한 후 신뢰할 수 있는 정확한 호스트만 `JOB_SEARCH_FILE_HOSTS`에 지정해 터널을 재시작한다. API Key, 서명된 URL, 실제 Notion 데이터는 README나 Git에 기록하지 않는다.
+터널 실행 중 [ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 해당 터널을 선택해 앱을 등록하고 도구 13개를 확인한다. 테스트용 HTML로 파일 호스트를 확인한 후 신뢰할 수 있는 정확한 호스트만 `JOB_SEARCH_FILE_HOSTS`에 지정해 터널을 재시작한다. API Key, 서명된 URL, 실제 Notion 데이터는 README나 Git에 기록하지 않는다.
 
 ## 장애 진단 및 복구
 
@@ -149,3 +149,10 @@ tunnel-client run --profile job-search
 
 ### Finalize 복구 (v4)
 출력 스크립트의 기존 규칙을 변경하지 않고 사전 검증한다. 오류는 row_id, field, message로 반환한다. 검증된 build/collect/pack 및 입력 해시가 일치하면 실패한 outputs만 수정 판정으로 재실행할 수 있다. 기존 판정은 해시 이름의 파일로 보존한다. 실제 통합 실행 검증은 별도 필요하다.
+
+## Workflow v5
+- `begin_pipeline`: authorized HTML upload + queue start in one call, returns durable run ID.
+- `advance_pipeline`: state-driven continuation, bounded wait (0–10 seconds), pack repair, validation and finalization of supplied judgments, or result metadata.
+- `list_runs`: recover persisted IDs by filename/status after a chat interruption.
+- `workflow.next_action`: advance_pipeline / review_and_submit_judgments / download_and_verify / inspect_execution_log.
+- AI must read Notion and review actual posting evidence. The server cannot force ChatGPT to make another tool call or verify delivery on its behalf. A completed server run is not a delivered file; verify downloaded bytes locally against SHA256 before claiming delivery. Restarting the local worker during execution is still fail-closed; chat interruption alone does not stop a running worker. Old individual tools remain available.
