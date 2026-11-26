@@ -1,0 +1,42 @@
+name: Job search MCP offline tests
+on:
+  push:
+    paths:
+      - "job-serch/mcp_server/**"
+      - ".github/workflows/job-search-mcp-test.yml"
+  pull_request:
+    paths:
+      - "job-serch/mcp_server/**"
+      - ".github/workflows/job-search-mcp-test.yml"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch pinned source without submodule traversal
+        run: |
+          set -euo pipefail
+          git init --bare "$RUNNER_TEMP/source.git"
+          git -C "$RUNNER_TEMP/source.git" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --depth=1 --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          test "$(git -C "$RUNNER_TEMP/source.git" rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/source.git" archive "$GITHUB_SHA" job-serch | tar -xf -
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r job-serch/mcp_server/requirements.txt
+      - run: python -m unittest discover -s job-serch/mcp_server -v
+      - run: python -m unittest discover -s job-serch/harness/tests -v
+      - name: Verify MCP tool descriptors
+        run: |
+          export JOB_SEARCH_DATA="$RUNNER_TEMP/mcp-smoke"
+          cd job-serch/mcp_server
+          python - <<'PY'
+          from server import TOOLS
+          assert len(TOOLS)==7
+          upload=next(t for t in TOOLS if t.name=="upload_inputs")
+          assert upload.model_dump(by_alias=True)["_meta"]["openai/fileParams"]==["files"]
+          assert upload.inputSchema["properties"]["files"]["items"]["required"]==["download_url","file_id"]
+          PY
