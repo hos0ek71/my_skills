@@ -23,6 +23,13 @@ def title(row):
     return row.get("공고명") or row.get("직무(공고)") or row.get("제목") or ""
 
 
+def safe_heading(row_id, company, job_title):
+    # Keep generated identity outside the privacy filter; never strip the row marker.
+    label = strip_personal(f"{company} | {job_title or '제목 미확인'}")
+    label = " ".join(label.split()) or "[제목 정보 제거]"
+    return f"### #{row_id} {label}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path)
@@ -42,7 +49,7 @@ def main():
     for row_id, row in enumerate(rows, 1):
         post = posts.get(row_id, {})
         status = post.get("status", "not_collected")
-        heading = strip_personal(f"### #{row_id} {row[name_col]} | {title(row) or '제목 미확인'}")
+        heading = safe_heading(row_id, row[name_col], title(row))
         source = strip_personal(post.get("source_url", ""))
         body = post.get("text", "")
         if status not in REVIEWABLE:
