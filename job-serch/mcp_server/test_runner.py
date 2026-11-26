@@ -159,5 +159,39 @@ class RunnerTest(unittest.TestCase):
             submit.assert_called_once()
         self.assertEqual(len(list(p.glob("judgments-*.json"))),1)
 
+    def test_begin_queues_once_and_resume_lists_run(self):
+        from unittest.mock import patch
+        with patch.object(self.runner.pool,"submit") as submit:
+            result=self.runner.begin(self.files,["test"],self.scope,wait_seconds=0)
+            self.assertEqual(result["status"],"queued")
+            self.assertEqual(result["workflow"]["next_action"],"advance_pipeline")
+            again=self.runner.advance(result["run_id"],wait_seconds=0)
+            self.assertEqual(again["status"],"queued")
+            submit.assert_called_once()
+        self.assertEqual(self.runner.list_runs()[0]["run_id"],result["run_id"])
+
+    def test_workflow_does_not_claim_delivery(self):
+        for status in ("complete","partial"):
+            w=self.runner.next_action({"status":status})
+            self.assertEqual(w["next_action"],"download_and_verify")
+            self.assertTrue(w["server_terminal"])
+            self.assertFalse(w["delivery_verified"])
+        self.assertEqual(self.runner.next_action({"status":"failed","harness":{"can_retry_finalize":True}})["next_action"],"review_and_submit_judgments")
+        self.assertTrue(self.runner.next_action({"status":"failed"})["blocked"])
+
+    def test_advance_returns_validation_errors_without_queue(self):
+        from unittest.mock import patch
+        from runner import save
+        r=self.runner.upload(self.files,["test"],self.scope)
+        p=self.runner.path(r["run_id"])
+        state=self.runner.state(p)
+        state["status"]="awaiting_judgments"
+        save(p/"state.json",state)
+        errors=[{"row_id":6,"field":"evidence.decision.status","message":"invalid"}]
+        with patch.object(self.runner,"validate_judgments",return_value={"valid":False,"errors":errors}), patch.object(self.runner.pool,"submit") as submit:
+            result=self.runner.advance(p.name,[],wait_seconds=0)
+            self.assertEqual(result["validation"]["errors"],errors)
+            submit.assert_not_called()
+
 if __name__=="__main__":
     unittest.main()
