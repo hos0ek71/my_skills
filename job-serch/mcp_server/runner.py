@@ -1,5 +1,7 @@
 """Single-tenant job runner. No arbitrary commands or paths."""
 import hashlib
+import importlib
+import importlib.metadata
 import ipaddress
 import json
 import os
@@ -164,6 +166,54 @@ class Runner:
     def state(self, p):
         return json.loads((p / "state.json").read_text())
 
+    def health(self):
+        packages = {}
+        for module in ("mcp", "uvicorn", "starlette"):
+            try:
+                importlib.import_module(module)
+                packages[module] = {"installed": True, "version": importlib.metadata.version(module)}
+            except (ImportError, importlib.metadata.PackageNotFoundError):
+                packages[module] = {"installed": False}
+        # Original harness uses the standard library; no extra pip dependency is assumed.
+        root = self.harness.parent.parent
+        scripts = ("new-job-list-csv/scripts/build.py", "html-job-list-to-csv/scripts/extract.py",
+                   "rank-companies/scripts/collect_postings.py", "rank-companies/scripts/pack_batches.py",
+                   "rank-companies/scripts/build_outputs.py", "rank-companies/scripts/score.py")
+        missing = [name for name in scripts if not (root / name).is_file()]
+        return {"harness_present": self.harness.is_file(), "file_hosts_configured": bool(self.hosts),
+                "network_verified": False, "deployment": "single-tenant prototype",
+                "upload_protocol": "file-object-v2", "diagnostics_version": 3,
+                "python_version": sys.version.split()[0], "python_supported": sys.version_info >= (3, 10),
+                "dependencies": packages, "missing_scripts": missing,
+                "dependencies_ready": all(x["installed"] for x in packages.values())}
+
+    @staticmethod
+    def safe_diagnostic(value):
+        # Never return signed URL query parameters or authorization values.
+        value = str(value or "")
+        value = re.sub(r"https?://[^\s<>]+", "[URL REDACTED]", value)
+        value = re.sub(r"(?i)(?:bearer\s+|(?:api[_ -]?key|token|authorization|password|secret)\s*[:=]\s*)[^\s,;]+", "[CREDENTIAL REDACTED]", value)
+        return value
+
+    def execution_log(self, run_id, offset=0):
+        p = self.path(run_id)
+        log = p / "execution.log"
+        if not log.is_file() or log.is_symlink():
+            return {"run_id":run_id,"available":False}
+        if type(offset) is not int or offset < 0:
+            raise ValueError("Invalid log offset")
+        # Bound the returned page and read a complete UTF-8 character sequence.
+        # Limit raw log size for remote diagnostics; local logs remain intact.
+        if log.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("Log exceeds remote diagnostic limit")
+        content = self.safe_diagnostic(log.read_text(encoding="utf-8",errors="replace"))
+        if offset > len(content):
+            raise ValueError("Invalid log offset")
+        part = content[offset:offset+8000]
+        return {"run_id":run_id,"available":True,"offset":offset,
+                "next_offset":offset+len(part) if offset+len(part)<len(content) else None,
+                "text":part,"redacted":True}
+
     def status(self, run_id):
         p = self.path(run_id)
         state = self.state(p)
@@ -171,6 +221,25 @@ class Runner:
         if manifest.is_file():
             m = json.loads(manifest.read_text())
             state["harness"] = {k:m.get(k) for k in ("status","collection","listing_rows","result")}
+            steps = m.get("steps", {})
+            labels = ("build","collect","pack","outputs")
+            state["harness"]["steps"] = {k:{"status":steps.get(k,{}).get("status","pending"),
+                **{x:steps[k][x] for x in ("started","finished","exit_code") if x in steps.get(k,{})},
+                **({"error":self.safe_diagnostic(steps[k]["error"])} if "error" in steps.get(k,{}) else {})}
+                for k in labels}
+            state["harness"]["verified_steps"] = sum(steps.get(k,{}).get("status")=="verified" for k in labels)
+            state["harness"]["total_steps"] = len(labels)
+            state["harness"]["failed_step"] = next((k for k in labels if steps.get(k,{}).get("status")=="failed"),None)
+            state["harness"]["can_repair_pack"] = (state["status"]=="failed" and m.get("status")=="failed"
+                and all(steps.get(k,{}).get("status")=="verified" for k in ("build","collect"))
+                and steps.get("pack",{}).get("status")=="failed")
+            # Older manifests may not yet contain these top-level counts.
+            if state["harness"]["listing_rows"] is None and steps.get("build",{}).get("status")=="verified":
+                import csv
+                with (p/"work/채용공고.csv").open(encoding="utf-8-sig",newline="") as handle:
+                    state["harness"]["listing_rows"] = sum(1 for _ in csv.DictReader(handle))
+            if state["harness"]["collection"] is None and steps.get("collect",{}).get("status")=="verified":
+                state["harness"]["collection"] = json.loads((p/"work/summary.json").read_text()).get("statuses")
         return state
 
     def enqueue(self, run_id, phase, judgments=None):
@@ -188,6 +257,15 @@ class Runner:
                 args = ["start","--html",*[str(p/f["name"]) for f in s["files"]],
                         "--applied",str(p/"applied.json"),"--notion-scope",s["scope"],
                         "--out",str(p/"work")]
+            elif phase == "repair_pack":
+                if not self.status(run_id).get("harness",{}).get("can_repair_pack"):
+                    raise ValueError("Repair requires verified build and collect and failed pack")
+                for f in s["files"]:
+                    if sha((p/f["name"]).read_bytes()) != f["sha256"]:
+                        raise ValueError("Input hash mismatch")
+                if sha((p/"applied.json").read_bytes()) != s["applied_sha256"]:
+                    raise ValueError("Applied hash mismatch")
+                args = ["start","--resume","--repair-pack","--out",str(p/"work")]
             elif phase == "finalize":
                 if s["status"] != "awaiting_judgments" or not isinstance(judgments,list):
                     raise ValueError("Finalize requires completed start and judgments array")
@@ -195,6 +273,8 @@ class Runner:
                 args = ["finalize","--out",str(p/"work"),"--judgments",str(p/"judgments.json"),"--guro-estimate"]
             else:
                 raise ValueError("Invalid phase")
+            s.pop("error",None)
+            s.pop("exit_code",None)
             s.update(status="queued",phase=phase)
             save(p/"state.json",s)
             self.pool.submit(self.execute,p,args)
