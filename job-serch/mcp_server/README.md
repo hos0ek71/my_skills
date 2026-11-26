@@ -1,8 +1,8 @@
 # Job search MCP bridge (prototype)
 
 Runs the unchanged job-serch harness on a dedicated Python host. No arbitrary shell tool.
-Ten tools: health_check, upload_inputs, start_pipeline, get_run_status,
-get_review_batches, finalize_pipeline, download_results, get_execution_log, resume_pipeline, validate_judgments. The upload tool declares
+Thirteen tools: health_check, upload_inputs, start_pipeline, get_run_status,
+get_review_batches, finalize_pipeline, download_results, get_execution_log, resume_pipeline, validate_judgments, begin_pipeline, advance_pipeline, list_runs. The upload tool declares
 openai/fileParams for a file array. No original HTML or private Notion data is stored in Git.
 
 ## Run locally
@@ -32,7 +32,7 @@ Do not run more than one process against the same data directory.
 Center: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
 2. Provision authenticated HTTPS gateway or supported secure tunnel; test with
 MCP Inspector. Verify exact file host allowlist using a harmless test file.
-3. Register server in ChatGPT, discover all 10 tools, and register an eligible
+3. Register server in ChatGPT, discover all 13 tools, and register an eligible
 app dependency in the skills plugin package. Do not install a fake endpoint.
 4. Obtain actual Notion read counts and applied list; upload a synthetic HTML
 fixture and compare server-side SHA256 to original bytes.
@@ -77,3 +77,10 @@ After updating and restarting the tunnel, refresh app discovery. health_check re
 
 ## Finalization diagnostics v4
 Use validate_judgments before finalize_pipeline. It reads the pinned output assessment rules without writing CSVs. Invalid judgments return row_id, field and message. Finalize also runs the same preflight, refusing invalid submissions before queueing. If the outputs step failed and can_retry_finalize is true, resubmit corrected judgments using the same run ID. Verified upstream artifacts and script hashes must match. Previous judgment bytes are archived. No recollection is necessary. Notion saved views covering the full dataset take precedence over rows mode; respect pagination and quota errors.
+
+## Workflow v5
+- `begin_pipeline`: authorized HTML upload + queue start in one call, returns durable run ID.
+- `advance_pipeline`: state-driven continuation, bounded wait (0–10 seconds), pack repair, validation and finalization of supplied judgments, or result metadata.
+- `list_runs`: recover persisted IDs by filename/status after a chat interruption.
+- `workflow.next_action`: advance_pipeline / review_and_submit_judgments / download_and_verify / inspect_execution_log.
+- AI must read Notion and review actual posting evidence. The server cannot force ChatGPT to make another tool call or verify delivery on its behalf. A completed server run is not a delivered file; verify downloaded bytes locally against SHA256 before claiming delivery. Restarting the local worker during execution is still fail-closed; chat interruption alone does not stop a running worker. Old individual tools remain available.
