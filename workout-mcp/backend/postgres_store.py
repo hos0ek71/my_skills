@@ -155,14 +155,14 @@ class PostgresWorkoutStore:
                     )
                 result = {
                     'state': 'verified', 'mode': 'neon-demo', 'preview': payload,
-                    'message': 'Neon에 운동 기록을 저장했습니다.' if records else '이미 저장된 운동 기록입니다.',
+                    'message': '운동 기록을 저장했습니다.' if records else '이미 저장된 운동 기록입니다.',
                 }
                 connection.execute(
                     'UPDATE workout_private_confirmations SET result=%s WHERE owner=%s AND token=%s',
                     (Jsonb(result), owner, token),
                 )
         except psycopg.Error:
-            raise Blocked('운동 기록 DB 저장 실패. 같은 확인 요청으로 다시 시도하세요.') from None
+            raise Blocked('운동 기록 DB에 저장하지 못했습니다.') from None
         return result
 
     def _new_records(self, connection, owner, payload):
@@ -178,5 +178,5 @@ class PostgresWorkoutStore:
             if previous is None:
                 pending.append(record)
             elif previous != record:
-                raise Blocked(f'같은 날짜에 다른 확정 기록이 있습니다. {record["name"]}')
+                raise Blocked(f'{record["name"]}: 이 날짜에 다른 값으로 이미 저장된 기록이 있습니다. 저장된 기록은 아직 수정할 수 없습니다.')
         return pending

@@ -48,8 +48,20 @@ def test_same_day_conflict(svc):
     with pytest.raises(Blocked,match='충돌'): svc.prepare(payload(weight='55'))
 
 def test_mixed_weight_blocked(svc):
+    # The workbook row holds one weight per exercise, so Drive mode still refuses 40/45/40.
     p=payload();p['records'][0]['sets'][1]['weight']='45'
-    with pytest.raises(Blocked,match='세트별'):svc.prepare(p)
+    with pytest.raises(Blocked,match='바벨 인클라인 벤치프레스: 세트마다 중량이 달라'):svc.prepare(p)
+
+def test_bodyweight_follows_weight_not_editor_flag(svc):
+    p={'date':'2026-11-26','routine':'PULL A','memo':'','records':[{'name':'풀업','sets':[
+        {'weight':'0','reps':'10','bodyweight':False},{'weight':'0','reps':'9','bodyweight':True},{'weight':'','reps':'9'}]}]}
+    [record]=svc.normalize(p)['records']
+    assert (record['bodyweight'],record['weight'],record['reps'])==(True,'0',[10,9,9])
+    assert record['text']=='풀업\n맨몸\n3세트 · 10 / 9 / 9회'
+
+def test_errors_name_the_exercise_and_set(svc):
+    p=payload();p['records'][0]['sets'][2]['reps']=''
+    with pytest.raises(Blocked,match='바벨 인클라인 벤치프레스 3세트: 반복수'):svc.normalize(p)
 
 def test_stale_preview(svc):
     a=svc.prepare(payload()); b=svc.prepare(payload(day='2026-11-27'))

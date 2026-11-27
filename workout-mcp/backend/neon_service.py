@@ -5,6 +5,7 @@ from .service import ROUTINES, Service, goal, today
 
 class NeonWorkoutService(Service):
     mode = 'neon-demo'
+    mixed_weights = True
 
     def __init__(self, store):
         super().__init__(None, None, draft_store=store)
