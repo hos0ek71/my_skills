@@ -12,13 +12,18 @@ from psycopg.types.json import Jsonb
 from .workbook import Blocked
 
 
+def owner_for(issuer, subject):
+    """Stable row owner for one account: hash of the token issuer and subject."""
+    identity = json.dumps([issuer, subject], separators=(',', ':')).encode('utf-8')
+    return sha256(identity).hexdigest()
+
+
 def owner_key():
     actor = get_access_token()
     issuer = actor.claims.get('iss') if actor and actor.claims else None
     if not issuer or not actor.subject:
         raise Blocked('운동 기록을 사용하려면 로그인하세요.')
-    identity = json.dumps([issuer, actor.subject], separators=(',', ':')).encode('utf-8')
-    return sha256(identity).hexdigest()
+    return owner_for(issuer, actor.subject)
 
 
 class PostgresWorkoutStore:

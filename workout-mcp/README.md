@@ -1,6 +1,6 @@
 # 운동 기록 MCP App
 
-한국어 운동 기록 플러그인의 고정 UI 및 실행 하네스 프로토타입. 기존 `workout-manager` / `workout-tracker`와 원본 Drive 파일은 변경하지 않는다. 이 저장소는 ChatGPT 내부에서 표시될 MCP Apps HTML 리소스와 서버 코드를 제공한다. **아직 설치되거나 배포된 ChatGPT 앱은 아니다.**
+한국어 운동 기록 플러그인의 고정 UI 및 실행 하네스 프로토타입. 기존 `workout-manager` / `workout-tracker`와 원본 Drive 파일은 변경하지 않는다. 이 저장소는 ChatGPT 내부에서 표시될 MCP Apps HTML 리소스와 서버 코드를 제공한다. 현재 운영 경로는 Vercel(FastAPI) + Neon PostgreSQL + OAuth(Clerk) 로그인이다. 기존 Drive 기록은 2026-11-28에 Neon으로 이관했고, Drive 원본은 읽기 전용 보관본으로 남긴다.
 
 ## 1. Mac에서 로컬 테스트
 
@@ -32,9 +32,9 @@ python -m backend.mcp_server
 - MCP Apps 표준 JSON-RPC bridge: `ui/initialize`, `ui/notifications/initialized`, `ui/notifications/tool-result`, `tools/call`.
 - MCP 클라이언트 테스트에서 구조화된 응답, 화면 리소스, 초안 재조회, 저장 재시도 및 버전 충돌을 확인한다. 실제 ChatGPT 웹과 iPhone에서도 입력창 표시와 다시 열기 동작을 검증해야 한다.
 
-### Vercel HTTPS 합성 데모
+### Vercel HTTPS 배포 (Neon + OAuth)
 
-Vercel Hobby 프로젝트의 루트는 `workout-mcp/`, 프레임워크는 FastAPI로 설정한다. 별도 테스트용 Neon Free PostgreSQL을 연결해서 Vercel 환경에 `DATABASE_URL`을 설정한다.
+Vercel Hobby 프로젝트의 루트는 `workout-mcp/`, 프레임워크는 FastAPI로 설정한다. Neon Free PostgreSQL을 연결해서 Vercel 환경에 `DATABASE_URL`을 설정한다. 이 DB에는 실제 운동 기록이 있으므로 합성 데이터 테스트는 운영 계정이 아닌 별도 DB(`WORKOUT_TEST_POSTGRES_DSN`)에서만 한다.
 
 OAuth 2.1 제공자에는 배포된 `https://<project>.vercel.app/mcp`를 리소스로 등록한다. ChatGPT와 호환되는 OAuth 클라이언트 등록, PKCE, 해당 URL을 `aud`에 포함하는 RS256 JWT 액세스 토큰, `profile` 스코프가 필요하다. Vercel 프로젝트에 다음 값을 설정한다.
 
@@ -42,9 +42,23 @@ OAuth 2.1 제공자에는 배포된 `https://<project>.vercel.app/mcp`를 리소
 - `WORKOUT_OAUTH_ISSUER`에는 제공자의 메타데이터가 게시하는 정확한 발급자 주소를 넣는다.
 - `WORKOUT_OAUTH_JWKS_URL`은 공개 키 주소가 발급자 기준 `/.well-known/jwks.json`과 다를 때만 설정한다.
 
-ChatGPT의 사용자 지정 MCP 서버에서 위 HTTPS 주소를 OAuth로 연결한다. 이 합성 입력 전용 배포는 토큰의 발급자와 사용자 ID로 초안, 확인 토큰, 확정 기록을 분리한다. 위젯의 최근 기록은 로그인한 사용자의 Neon 확정 기록에서 읽는다. 준비 단계는 미리보기만 생성하며, 확인 단계는 PostgreSQL 트랜잭션에서 확정 기록과 재시도 응답을 함께 저장한다. 예전 익명 테스트 데이터나 Drive 기록의 이관은 하지 않는다.
+ChatGPT의 사용자 지정 MCP 서버에서 위 HTTPS 주소를 OAuth로 연결한다. 이 배포는 토큰의 발급자와 사용자 ID로 초안, 확인 토큰, 확정 기록을 분리한다. 위젯의 최근 기록은 로그인한 사용자의 Neon 확정 기록에서 읽는다. 준비 단계는 미리보기만 생성하며, 확인 단계는 PostgreSQL 트랜잭션에서 확정 기록과 재시도 응답을 함께 저장한다. Drive 기록 이관은 아래 절차를 따른다.
 
-로컬 PostgreSQL 격리 테스트는 `WORKOUT_TEST_POSTGRES_DSN`에 전용 테스트 DB 연결을 설정한 후 `python -m unittest discover -s tests -p 'test_hosted_demo.py' -v`로 실행한다.
+로컬 PostgreSQL 격리 테스트는 `WORKOUT_TEST_POSTGRES_DSN`에 전용 테스트 DB 연결을 설정한 후 `python -m unittest tests.test_hosted_demo tests.test_drive_import -v`로 실행한다.
+
+### Drive 기록 이관 (`scripts/import_drive.py`)
+
+Drive 원본은 수정하지 않는다. Drive에서 내려받은 사본을 Git 체크아웃 밖에 두고 `workout-mcp/`에서 실행한다.
+
+```sh
+python -m scripts.import_drive plan ~/Downloads/workout_log.xlsm /tmp/workout-plan.json   # 읽기만, DB 접속 없음
+DATABASE_URL=... python -m scripts.import_drive apply /tmp/workout-plan.json --owner-from-db
+```
+
+- `plan`은 표 범위(`WorkoutLogTable`)의 운동 칸만 읽는다. 중량 문구를 해석하지 못한 칸은 원문을 보존한 채 중량을 비우고 `note`를 남긴다. 반복수를 해석하지 못한 칸은 제외 목록으로 보고한다. 같은 날짜에 같은 종목이 두 번 있으면 중단한다.
+- `apply`는 한 트랜잭션에서 실행한다. 같은 계정·날짜·종목에 같은 기록이 이미 있으면 건너뛰고, 내용이 다르면 아무것도 바꾸지 않고 중단한다. 다시 실행해도 결과가 같다.
+- 계정은 `--owner-from-db`(DB에 계정이 정확히 하나일 때) 또는 `--issuer <OAuth 발급자> --subject <사용자 ID>`로 지정한다. 앱과 같은 `owner_for(issuer, subject)` 해시를 쓴다.
+- 이관한 기록은 `record.source = "drive-import"`와 원본 셀 위치(`source_cell`)를 가진다. 위젯은 현재 루틴의 종목 이름과 정확히 같은 기록만 최근 기록으로 표시한다.
 
 ## 3. 설계 및 주요 상태
 
@@ -92,7 +106,7 @@ CHROMIUM_PATH=/path/to/chromium python -m pytest -q tests/test_ui.py
 
 ## 7. 구현 범위 및 남은 단계
 
-- 구현: 고정 6개 루틴 UI, SQLite 초안, 저장 미리보기 및 확인 토큰, 중복과 충돌 차단, 합성 통합 문서 읽기와 쓰기, MCP SDK 연결.
+- 구현: 고정 6개 루틴 UI, SQLite 초안, 저장 미리보기 및 확인 토큰, 중복과 충돌 차단, 합성 통합 문서 읽기와 쓰기, MCP SDK 연결, OAuth 계정별 Neon 초안·확정 기록, Drive 기록 이관 스크립트.
 - 검증할 항목: 실제 ChatGPT 웹과 iPhone에서 화면 열기 및 복원, 인증된 Drive 복사본에서 쓰기 및 재조회, 원본 쓰기 안전성.
 - 기존 전체 워크플로의 미구현 항목: 자연어 운동 기록 파서 및 직접 저장 요청, 기존 기록 수정 전용 확인 흐름, 루틴 설정 변경 UI, 세트 5개 초과 입력 UI, 실제 사용자 OAuth/인증 게이트웨이, 앱 호스트 상태 확장과 종료 시점의 보존, React/Zustand 구현(필요할 경우). 현재 원본 저장 충돌 시 임의 수정하지 않는다.
 - 기존 플러그인은 앱 통합이 검증되기 전까지 보존한다.

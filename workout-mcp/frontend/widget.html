@@ -62,7 +62,7 @@ function flush() {
 }
 $('retryDraft').onclick=savePendingDraft;
 function fromPlan(p){return {routine:p.routine,date:initial?.date||p.date,memo:'',records:p.exercises.map(x=>({name:x.name,done:false,sets:x.goal.map(g=>({id:newId(),weight:g.weight,reps:g.reps,unit:g.unit,bodyweight:g.bodyweight??(['풀업','딥스'].includes(x.name)),active:true}))}))}}
-async function showChoices(d){const neon=d.mode==='neon-demo';$('commit').textContent=neon?'확인 · 운동 기록 저장':'확인 · 원본 저장';$('mode').textContent=neon?'합성 데이터 테스트 · 내 운동 기록':d.mode==='drive'?'Google Drive 연결 모드':'테스트 모드 · 실제 원본 수정 없음';$('choices').replaceChildren();for(const r of d.routines){const b=make('button',r.label);b.onclick=()=>select(r.id);$('choices').append(b)}status('운동을 선택하세요');if(d.requested&&d.routines.some(r=>r.id===d.requested))await select(d.requested)}
+async function showChoices(d){const neon=d.mode==='neon-demo';$('commit').textContent=neon?'확인 · 운동 기록 저장':'확인 · 원본 저장';$('mode').textContent=neon?'내 운동 기록 · 로그인한 계정 전용':d.mode==='drive'?'Google Drive 연결 모드':'테스트 모드 · 실제 원본 수정 없음';$('choices').replaceChildren();for(const r of d.routines){const b=make('button',r.label);b.onclick=()=>select(r.id);$('choices').append(b)}status('운동을 선택하세요');if(d.requested&&d.routines.some(r=>r.id===d.requested))await select(d.requested)}
 function lockEditor(locked) {
   $('editor').disabled=locked;
   $('date').disabled=locked;

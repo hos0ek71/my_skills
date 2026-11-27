@@ -1,4 +1,4 @@
-"""Workout tools backed exclusively by the hosted demo's PostgreSQL database."""
+"""Workout tools backed exclusively by the hosted app's PostgreSQL (Neon) database."""
 
 from .service import ROUTINES, Service, goal, today
 

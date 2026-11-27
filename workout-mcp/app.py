@@ -1,4 +1,4 @@
-"""Vercel ASGI entry point for the authenticated synthetic workout demo."""
+"""Vercel ASGI entry point for the authenticated, per-account workout app."""
 
 import os
 from contextlib import asynccontextmanager

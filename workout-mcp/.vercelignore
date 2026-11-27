@@ -8,3 +8,4 @@ tests
 .env.*
 *.xlsm
 *.sqlite3*
+scripts
