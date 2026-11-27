@@ -1,0 +1,89 @@
+# 운동 기록 MCP App
+
+한국어 운동 기록 플러그인의 고정 UI 및 실행 하네스 프로토타입. 기존 `workout-manager` / `workout-tracker`와 원본 Drive 파일은 변경하지 않는다. 이 저장소는 ChatGPT 내부에서 표시될 MCP Apps HTML 리소스와 서버 코드를 제공한다. **아직 설치되거나 배포된 ChatGPT 앱은 아니다.**
+
+## 1. Mac에서 로컬 테스트
+
+`my_skiils` 저장소에서 다음 명령을 실행한다. 운동 데이터는 Git 체크아웃 외부에 저장한다.
+
+```sh
+cd workout-mcp
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+export WORKOUT_DATA_DIR="$HOME/Library/Application Support/workout-mcp/demo"
+python -m backend.preview
+```
+
+브라우저에서 `http://127.0.0.1:8787`을 연다. 여섯 개 루틴과 초안 저장을 확인할 수 있다. 서버는 `WORKOUT_DATA_DIR`에 합성 운동 파일 `demo.xlsm`과 초안 DB `drafts.sqlite3`를 만든다. 합성 파일은 앱 검증에 필요한 최소 OOXML 구조만 갖춘다. 원본 사본을 써서 검증할 때는 별도 데이터 폴더에 실제 복사본을 두고 `WORKOUT_TEST_SOURCE`로 지정한다.
+
+## 2. MCP 서버 시작 및 개발 연결
+
+```sh
+python -m pip install -r requirements.txt
+python -m backend.mcp_server
+```
+
+다른 터미널에서 같은 가상 환경과 `WORKOUT_DATA_DIR`를 설정한다. 엔드포인트는 `http://127.0.0.1:8788/mcp`다. MCP Inspector에서 `tools/list`, `resources/read`, `open_workout`을 확인한다. ChatGPT의 Plugins에서 커스텀 MCP를 추가할 수 있는 계정이라면 운동 기록 전용 Secure MCP Tunnel을 설정하고 합성 데이터로 연결한다. 기존 채용공고 터널은 별도 프로필로 운영한다. 맥에서는 운동 기록 서버와 터널 클라이언트가 실행 중이어야 한다.
+
+- `open_workout`는 고정 화면을 여는 모델 진입점이다. 선택적으로 `routine`을 받는다. 루틴 ID 예시는 `PUSH A`, `PULL B`다.
+- `get_routine`, `get_draft`, `save_draft`, `prepare_save`, `commit_save`는 위젯이 호출한다. 이 도구들은 구조화된 데이터만 반환하므로 초안을 편집할 때 위젯을 다시 띄울 필요가 없다.
+- HTML: `ui://workout/v1.html`, MIME `text/html;profile=mcp-app`.
+- MCP Apps 표준 JSON-RPC bridge: `ui/initialize`, `ui/notifications/initialized`, `ui/notifications/tool-result`, `tools/call`.
+- MCP 클라이언트 테스트에서 구조화된 응답, 화면 리소스, 초안 재조회, 저장 재시도 및 버전 충돌을 확인한다. 실제 ChatGPT 웹과 iPhone에서도 입력창 표시와 다시 열기 동작을 검증해야 한다.
+
+## 3. 설계 및 주요 상태
+
+```
+frontend/widget.html -> MCP Apps bridge -> backend/mcp_server.py
+                                    -> backend/service.py
+                                         |-- config/routines.json
+                                         |-- SQLite drafts + confirmations
+                                         |-- backend/workbook.py
+                                         `-- LocalRepo / DriveRepo
+```
+
+UI는 고정 HTML/CSS/JS로 구성한다. 입력 이벤트는 해당 세트만 갱신한다. 세트 추가와 삭제 후에도 각 세트의 고유 ID와 입력값을 보존한다. 초안은 루틴과 날짜를 키로 저장하고 SQLite 트랜잭션에서 revision을 비교한다. 편집을 멈추면 450ms 후 저장하고, 화면 안에서 날짜나 루틴을 바꾸기 전에는 진행 중인 편집의 저장을 기다린다. 저장에 실패하면 현재 화면에서 재시도하거나 텍스트로 복사할 수 있다. 새 대화에서는 서버가 저장을 확인한 마지막 초안을 복원한다. 서버 확인 전에 카드나 탭을 강제로 닫으면 마지막 입력은 유실될 수 있다. 현재 앱은 한 사용자 기준이다.
+
+루틴 순서 및 기본 세트 수는 현재 설치된 workout-manager 스킬에서 옮겼다. 현재 읽은 스킬에는 PUSH A/B에 케이블 푸시다운이 명시되어 그대로 유지했다. 기록명은 원본의 정확한 이름을 사용한다(예: 바벨 인클라인 벤치프레스, 시티드 컬 (머신)). 점진적 과부하는 동일 중량에서 반복수 증가를 우선하는 보수적 규칙이며 증량 단위/컨디션은 추측하지 않는다. 기록이 없으면 빈칸, 단위는 기존 기록 또는 사용자가 명시한 값만 사용한다.
+
+## 4. 원본 검증 및 저장 흐름
+
+1. 원본 ID 또는 데모 파일 확정 → 최신 다운로드 → 시트/헤더/테이블/셀 검증.
+2. 완료 종목의 활성 세트만 정규화. 한 종목 내 세트별 중량/단위가 다르면 현재 원본 형식에 맞지 않아 저장 차단.
+3. 저장 전 원본 재조회 → 동일 기록 중복 제거, 날짜/종목 충돌 차단, 기존 행에 추가(최대 8종목) 또는 새 날짜 행 삽입.
+4. 원본 ZIP 내 시트 및 테이블 XML만 수정. 다른 ZIP 구성 요소는 그대로 유지. 병합 범위/테이블 필터 조정, 최근 요약에 새로운 항목 추가, 기존 운동 내역 및 추가 셀 검증. 수식, 차트, 정의 이름 등 미지원 구조는 쓰기 차단. 실제 관측 파일에는 VBA 프로젝트가 없었으며 임의의 매크로/복잡한 통합 문서 지원을 보장하지 않는다.
+5. 15분 유효한 확인 토큰 생성. 실제 저장 전 버전 재확인. 확인 전 원본 미변경. 결과가 불명확하면 `verification_pending`, 무조건 재업로드 금지. 확인 토큰 재호출은 검증된 결과 재사용 또는 읽기만 재시도.
+6. 동일 파일에 업데이트 후 바이트 해시 및 실제 셀 재검증. Drive 원본 수정은 기본 비활성화.
+
+## 5. 실제 Google Drive 연결 (미완료, 기본 비활성화)
+
+ChatGPT의 Google Drive 연결은 별도 MCP 서버가 자동으로 사용할 수 없다. 별도 Google Cloud 프로젝트 및 Drive API 인증을 구성해야 한다. 개인 단일 사용자 앱이라면 원본 파일에 최소 범위로 접근 가능한 서비스 계정이나 사용자 OAuth를 구성한다. ADC는 `google-auth`로 읽는다. 원본 ID는 서버 환경변수로만 관리한다. 토큰과 개인 원본은 이 프로젝트에 포함하지 않는다.
+
+Drive adapter는 Google Drive API `files.get` + `alt=media`, `files.update`의 media upload를 구현했다. 다만 실제 인증 및 원본 쓰기 통합 테스트는 하지 않았다. `WORKOUT_MODE=drive`, `WORKOUT_SOURCE_ID`, `WORKOUT_PRIVATE_GATEWAY=yes`가 있어야 Drive 모드 기동이 가능하다. `WORKOUT_PRIVATE_GATEWAY`는 배포 전 수동 안전 게이트이지 인증 구현이 아니다. 실제 HTTP 인증/사용자 분리, 인증된 게이트웨이 검증 전에는 공개 배포 금지. 실제 쓰기 플래그 `WORKOUT_ENABLE_DRIVE_WRITE`는 비워 둔다. 원본이 아닌 별도 테스트 파일에서 성공·충돌·재검증 테스트 완료 후에만 쓰기를 활성화할 수 있다. Drive API 업데이트의 외부 동시 편집에 대한 원자적 CAS는 확인되지 않았으므로 단일 쓰기 프로세스 및 외부 편집 중지 조건이 필요하다. 실제 원본에서 직접 테스트하지 않는다.
+
+## 6. 테스트
+
+```sh
+python -m unittest discover -s tests -p test_mcp.py -v
+python -m pip install pytest playwright
+python -m playwright install chromium
+# 기본 Chromium 경로가 다르면 환경변수로 지정
+python -m pytest -q tests/test_service.py
+WORKOUT_TEST_SOURCE=/path/to/downloaded-copy.xlsm python -m pytest -q tests/test_service.py
+CHROMIUM_PATH=/path/to/chromium python -m pytest -q tests/test_ui.py
+```
+
+`test_ui.py`는 브라우저 DOM에서 실제 widget.html을 실행하고 테스트 바인딩을 통해 실제 Service를 호출한다. 로컬 HTTP/MCP 호스트 통합은 별도 검증 대상이다.
+
+## 7. 구현 범위 및 남은 단계
+
+- 구현: 고정 6개 루틴 UI, SQLite 초안, 저장 미리보기 및 확인 토큰, 중복과 충돌 차단, 합성 통합 문서 읽기와 쓰기, MCP SDK 연결.
+- 검증할 항목: 실제 ChatGPT 웹과 iPhone에서 화면 열기 및 복원, 인증된 Drive 복사본에서 쓰기 및 재조회, 원본 쓰기 안전성.
+- 기존 전체 워크플로의 미구현 항목: 자연어 운동 기록 파서 및 직접 저장 요청, 기존 기록 수정 전용 확인 흐름, 루틴 설정 변경 UI, 세트 5개 초과 입력 UI, 실제 사용자 OAuth/인증 게이트웨이, 앱 호스트 상태 확장과 종료 시점의 보존, React/Zustand 구현(필요할 경우). 현재 원본 저장 충돌 시 임의 수정하지 않는다.
+- 기존 플러그인은 앱 통합이 검증되기 전까지 보존한다.
+
+## 공식 참조
+- https://developers.openai.com/plugins/build/app-quickstart
+- https://developers.openai.com/plugins/build/chatgpt-ui
+- https://developers.google.com/workspace/drive/api/reference/rest/v3/files/update

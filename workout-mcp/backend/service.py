@@ -1,0 +1,150 @@
+from pathlib import Path
+from datetime import datetime,date
+from zoneinfo import ZoneInfo
+from threading import RLock
+from hashlib import sha256
+import json, os, sqlite3, uuid, time
+from .workbook import Workbook,Blocked,num
+ROOT=Path(__file__).resolve().parents[1]
+ROUTINES=json.loads((ROOT/'config/routines.json').read_text())
+MIME='application/vnd.ms-excel.sheet.macroenabled.12'
+def today(): return datetime.now(ZoneInfo('Asia/Seoul')).date().isoformat()
+def digest(b): return sha256(b).hexdigest()
+def canonical(v): return json.dumps(v,sort_keys=True,ensure_ascii=False,separators=(',',':'))
+class LocalRepo:
+    mode='demo'; source_id='demo-copy'
+    def __init__(self,path): self.path=Path(path)
+    def read(self):
+        b=self.path.read_bytes(); return b,digest(b)
+    def update(self,b,version):
+        if self.read()[1]!=version: raise Blocked('원본 변경: 다시 조회 필요')
+        temp=self.path.with_suffix('.tmp'); temp.write_bytes(b); os.replace(temp,self.path)
+class DriveRepo:
+    mode='drive'
+    def __init__(self):
+        import google.auth
+        from google.auth.transport.requests import AuthorizedSession
+        self.source_id=os.environ['WORKOUT_SOURCE_ID']; self.session=AuthorizedSession(google.auth.default(scopes=['https://www.googleapis.com/auth/drive'])[0]); self.url='https://www.googleapis.com/drive/v3/files/'+self.source_id
+    def metadata(self):
+        r=self.session.get(self.url,params={'fields':'id,name,mimeType,version,trashed,capabilities(canEdit)'},timeout=20); r.raise_for_status(); m=r.json()
+        if m['id']!=self.source_id or m['mimeType']!=MIME or m.get('trashed'): raise Blocked('Drive 원본 식별 실패')
+        return m
+    def read(self):
+        m=self.metadata(); r=self.session.get(self.url,params={'alt':'media'},timeout=30); r.raise_for_status(); latest=self.metadata()
+        if latest['version']!=m['version']: raise Blocked('다운로드 중 원본 변경')
+        return r.content,m['version']+':'+digest(r.content)
+    def update(self,b,version):
+        # Drive has no documented CAS on files.update; keep live writes disabled by default.
+        if os.getenv('WORKOUT_ENABLE_DRIVE_WRITE')!='yes': raise Blocked('실제 Drive 쓰기 비활성화')
+        if self.read()[1]!=version or not self.metadata().get('capabilities',{}).get('canEdit'): raise Blocked('원본 변경 또는 쓰기 권한 없음')
+        r=self.session.patch('https://www.googleapis.com/upload/drive/v3/files/'+self.source_id,params={'uploadType':'media'},data=b,headers={'Content-Type':MIME},timeout=45); r.raise_for_status()
+
+def goal(e,n,lo,hi):
+    if not e or e['weight'] is None or not e['reps']: return [{'weight':'','reps':'','unit':None} for _ in range(n)]
+    reps=[min(hi,max(lo,x)) for x in e['reps'][:n]]
+    while len(reps)<n: reps.append(lo)
+    # increase total 1-2 reps at same weight where possible; don't assume available increments or RIR.
+    budget=2
+    for i in range(n):
+        if reps[i]<hi and budget: reps[i]+=1; budget-=1
+    return [{'weight':e['weight'],'reps':str(x),'unit':e['unit'],'bodyweight':e['bodyweight']} for x in reps]
+
+class Service:
+    def __init__(self,repo,db):
+        self.repo=repo; self.db=str(db); self.lock=RLock()
+        with self.conn() as c: c.executescript('CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL, updated REAL NOT NULL); CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,data TEXT NOT NULL,state TEXT NOT NULL,result TEXT,created REAL NOT NULL);')
+    def conn(self): return sqlite3.connect(self.db,timeout=15)
+    def open(self,routine=None):
+        return dict(mode=self.repo.mode,date=today(),routines=[{'id':k,'label':v['label']} for k,v in ROUTINES.items()],requested=routine)
+    def routine(self,routine):
+        cfg=ROUTINES[routine]; result=dict(routine=routine,label=cfg['label'],date=today(),note=cfg.get('note',''),source_verified=False,exercises=[])
+        try:
+            if cfg['exercises']:
+                raw,version=self.repo.read(); w=Workbook(raw); w.entries(); result.update(source_verified=True,version=version)
+            else: w=None
+        except Exception as e: w=None; result['error']=str(e)
+        for name,n,lo,hi,rest in cfg['exercises']:
+            try: e=w.latest(name) if w else None; status='verified' if e else ('no_history' if w else 'unverified')
+            except Blocked as ex: e=None; status='ambiguous'; result.update(source_verified=False,error=str(ex))
+            result['exercises'].append(dict(name=name,count=n,low=lo,high=hi,rest=rest,history=e,history_status=status,goal=goal(e,n,lo,hi)))
+        return result
+    def draft(self,id):
+        with self.conn() as c: r=c.execute('SELECT revision,data FROM drafts WHERE id=?',(id,)).fetchone()
+        return {'id':id,'revision':r[0],'data':json.loads(r[1])} if r else {'id':id,'revision':0,'data':None}
+    def save_draft(self,id,revision,data):
+        encoded = canonical(data)
+        if len(id) > 100 or len(encoded) > 100000:
+            raise Blocked('임시 기록 크기 초과')
+        with self.lock, self.conn() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            stored = connection.execute('SELECT revision, data FROM drafts WHERE id=?', (id,)).fetchone()
+            current_revision = stored[0] if stored else 0
+            if current_revision == revision + 1 and stored and stored[1] == encoded:
+                return {'id': id, 'revision': current_revision}
+            if current_revision != revision:
+                raise Blocked('다른 화면에서 임시 기록 수정됨. 덮어쓰기 차단')
+            next_revision = current_revision + 1
+            connection.execute(
+                'INSERT INTO drafts VALUES (?,?,?,?) '
+                'ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, '
+                'data=excluded.data, updated=excluded.updated',
+                (id, next_revision, encoded, time.time()),
+            )
+        return {'id': id, 'revision': next_revision}
+    def normalize(self,p):
+        d=date.fromisoformat(p['date']).isoformat(); cfg=ROUTINES[p['routine']]; names={a[0] for a in cfg['exercises']}; seen=set(); records=[]
+        for rec in p['records']:
+            if rec['name'] not in names or rec['name'] in seen: raise Blocked('루틴 종목 불일치/중복')
+            seen.add(rec['name']); sets=rec['sets']; weights=[]; reps=[]; units=set(); bodies=set()
+            if not 1<=len(sets)<=20: raise Blocked('세트 개수 오류')
+            for s in sets:
+                weights.append(num(s['weight'])); r=str(s['reps'])
+                if not r.isdigit() or not 1<=int(r)<=500: raise Blocked('반복수 오류')
+                reps.append(int(r)); units.add(s.get('unit') or ''); bodies.add(bool(s.get('bodyweight')))
+            if len(set(weights))!=1 or len(units)!=1 or len(bodies)!=1: raise Blocked('세트별 중량/단위가 달라 원본 형식에 저장할 수 없음')
+            unit=units.pop(); body=bodies.pop()
+            if unit not in ('','kg','lb') or (body and weights[0]!='0'): raise Blocked('중량 단위 오류')
+            if body and rec['name'] not in ('풀업','딥스'): raise Blocked('맨몸 종목 불일치')
+            w='맨몸' if body else '중량 '+weights[0]+(' '+unit if unit else '')
+            text=rec['name']+'\n'+w+'\n'+str(len(reps))+'세트 · '+' / '.join(map(str,reps))+'회'
+            records.append(dict(name=rec['name'],text=text,weight=weights[0],reps=reps,unit=unit,bodyweight=body))
+        if not records: raise Blocked('완료 종목 없음')
+        memo=str(p.get('memo','')).strip()
+        if len(memo)>2000: raise Blocked('메모 길이 초과')
+        return dict(date=d,routine=p['routine'],body=cfg['body'],records=records,memo=memo)
+    def prepare(self,payload):
+        p=self.normalize(payload); raw,version=self.repo.read(); candidate,n=Workbook(raw).add(p['date'],p['body'],p['records'],p['memo']); token=uuid.uuid4().hex
+        if not n: return {'state':'duplicate','message':'동일 기록이 원본에 이미 존재함','preview':p}
+        packet={'preview':p,'version':version,'candidate_hash':digest(candidate)}
+        with self.conn() as c: c.execute('INSERT INTO confirmations VALUES(?,?,?,?,?)',(token,canonical(packet),'prepared',None,time.time()))
+        return {'state':'prepared','token':token,'preview':p,'mode':self.repo.mode}
+    def commit(self,token):
+        with self.lock:
+            with self.conn() as c:
+                row=c.execute('SELECT data,state,result,created FROM confirmations WHERE id=?',(token,)).fetchone()
+            if not row: raise Blocked('확인 토큰 없음')
+            packet,state,result,created=row; pkt=json.loads(packet); p=pkt['preview']
+            if state=='verified': return json.loads(result)
+            if state in ('uploading','verification_pending'):
+                raw,_=self.repo.read()
+                if digest(raw)!=pkt['candidate_hash']: raise Blocked('이전 저장 검증 미완료. 자동 재업로드 금지')
+                return self.finish(token,p)
+            if state!='prepared' or time.time()-created>900: raise Blocked('확인 토큰 만료: 다시 미리보기')
+            raw,v=self.repo.read()
+            if v!=pkt['version']: raise Blocked('미리보기 이후 원본 변경: 다시 미리보기')
+            candidate,n=Workbook(raw).add(p['date'],p['body'],p['records'],p['memo'])
+            if not n or digest(candidate)!=pkt['candidate_hash']: raise Blocked('저장 후보 불일치')
+            if self.repo.mode=='drive' and os.getenv('WORKOUT_ENABLE_DRIVE_WRITE')!='yes': raise Blocked('실제 Drive 쓰기 비활성화')
+            with self.conn() as c: c.execute('UPDATE confirmations SET state=? WHERE id=?',('uploading',token))
+            try:
+                self.repo.update(candidate,v); actual,_=self.repo.read()
+                if digest(actual)!=digest(candidate): raise Blocked('재다운로드 파일 불일치')
+                Workbook(actual).entries()
+            except Exception as e:
+                with self.conn() as c: c.execute('UPDATE confirmations SET state=? WHERE id=?',('verification_pending',token))
+                return {'state':'verification_pending','message':'업로드 결과 검증 미완료. 원본 확인 필요. '+str(e)}
+            return self.finish(token,p)
+    def finish(self,token,p):
+        result={'state':'verified','mode':self.repo.mode,'preview':p,'message':'Google Drive 원본 저장 및 재검증 완료' if self.repo.mode=='drive' else '테스트 사본 저장 및 재검증 완료'}
+        with self.conn() as c: c.execute('UPDATE confirmations SET state=?,result=? WHERE id=?',('verified',canonical(result),token))
+        return result
