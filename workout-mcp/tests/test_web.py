@@ -1,0 +1,156 @@
+import asyncio
+import os
+import time
+import unittest
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
+
+import httpx
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
+from mcp.server.auth.provider import AccessToken
+
+from backend.web import SessionTokenVerifier, publishable_key_for
+
+ISSUER = 'https://example-test.clerk.accounts.dev'
+RESOURCE = 'https://workout.test/mcp'
+ORIGIN = 'https://workout.test'
+
+
+class FakeSessions:
+    """Web session tokens: 'web-<subject>' signs in as <subject>."""
+
+    def verify(self, token):
+        if not token.startswith('web-'):
+            return None
+        return AccessToken(token=token, client_id='workout-web', scopes=[], subject=token[4:], claims={'iss': ISSUER})
+
+
+class FakeOAuth:
+    """ChatGPT OAuth tokens: 'oauth-<subject>' signs in as <subject>."""
+
+    async def verify_token(self, token):
+        if not token.startswith('oauth-'):
+            return None
+        return AccessToken(token=token, client_id='chatgpt', scopes=['profile'], subject=token[6:],
+                           resource=RESOURCE, claims={'iss': ISSUER})
+
+
+def make_app(dsn=None):
+    from app import create_app
+    return create_app(dsn, issuer=ISSUER, resource_url=RESOURCE, token_verifier=FakeOAuth(),
+                      session_verifier=FakeSessions(), publishable_key='pk_test_example')
+
+
+class PublishableKeyTest(unittest.TestCase):
+    def test_development_key_comes_from_frontend_api_host(self):
+        self.assertEqual(publishable_key_for(ISSUER), 'pk_test_ZXhhbXBsZS10ZXN0LmNsZXJrLmFjY291bnRzLmRldiQ')
+        self.assertIsNone(publishable_key_for('https://clerk.example.com'))
+
+
+class SessionTokenVerifierTest(unittest.TestCase):
+    def setUp(self):
+        self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        keys = Mock()
+        keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
+        self.verifier = SessionTokenVerifier(ISSUER, [ORIGIN], keys)
+        now = int(time.time())
+        self.claims = {'iss': ISSUER, 'sub': 'user_1', 'azp': ORIGIN, 'iat': now, 'nbf': now - 5,
+                       'exp': now + 60, 'sid': 'sess_1', 'v': 2}
+
+    def token(self, key=None, **changes):
+        return jwt.encode({**self.claims, **changes}, key or self.key, algorithm='RS256')
+
+    def test_accepts_current_token_from_this_origin(self):
+        user = self.verifier.verify(self.token())
+        self.assertEqual((user.subject, user.claims['iss']), ('user_1', ISSUER))
+        claims = dict(self.claims)
+        del claims['azp']
+        self.assertIsNotNone(self.verifier.verify(jwt.encode(claims, self.key, algorithm='RS256')))
+
+    def test_rejects_other_origins_issuers_and_stale_tokens(self):
+        now = int(time.time())
+        for changed in ({'azp': 'https://evil.test'}, {'azp': 'chatgpt-client'}, {'iss': 'https://other.test'},
+                        {'exp': now - 10}, {'nbf': now + 600}, {'sub': ''}, {'sts': 'pending'}):
+            with self.subTest(changed=changed):
+                self.assertIsNone(self.verifier.verify(self.token(**changed)))
+        untrusted = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self.assertIsNone(self.verifier.verify(self.token(key=untrusted)))
+        self.assertIsNone(self.verifier.verify('not-a-jwt'))
+
+
+class WebRoutesTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=make_app()), base_url=ORIGIN)
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+
+    async def test_page_manifest_and_icons(self):
+        self.assertEqual((await self.client.get('/')).headers['location'], '/app')
+        page = await self.client.get('/app')
+        self.assertEqual(page.status_code, 200)
+        for part in ('data-clerk-publishable-key="pk_test_example"', f'{ISSUER}/npm/@clerk/clerk-js@6/',
+                     f'{ISSUER}/npm/@clerk/ui@1/', 'window.workoutWeb', 'rel="manifest"', 'id="prepare"'):
+            self.assertIn(part, page.text)
+        self.assertEqual(page.headers['content-security-policy'], "frame-ancestors 'none'")
+        manifest = (await self.client.get('/manifest.webmanifest')).json()
+        self.assertEqual((manifest['start_url'], manifest['display']), ('/app', 'standalone'))
+        icon = await self.client.get('/icon-512.png?path=/etc/passwd')
+        self.assertEqual(icon.headers['content-type'], 'image/png')
+        self.assertTrue(icon.content.startswith(b'\x89PNG'))
+
+    async def test_tool_endpoint_requires_this_sites_login(self):
+        body = {'name': 'open_workout', 'arguments': {}}
+        for headers in ({}, {'Authorization': 'Bearer oauth-user_1'}, {'Authorization': 'Basic web-user_1'}):
+            with self.subTest(headers=headers):
+                self.assertEqual((await self.client.post('/api/tool', json=body, headers=headers)).status_code, 401)
+        signed_in = {'Authorization': 'Bearer web-user_1'}
+        other_site = await self.client.post('/api/tool', json=body, headers={**signed_in, 'Origin': 'https://evil.test'})
+        self.assertEqual(other_site.status_code, 403)
+        unknown = await self.client.post('/api/tool', json={'name': 'drop_everything'}, headers=signed_in)
+        self.assertEqual(unknown.status_code, 400)
+        opened = await self.client.post('/api/tool', json=body, headers={**signed_in, 'Origin': ORIGIN})
+        self.assertEqual(opened.status_code, 200)
+        self.assertEqual(opened.json()['structuredContent']['mode'], 'neon-demo')
+        bad_args = await self.client.post('/api/tool', json={'name': 'get_draft', 'arguments': {'nope': 1}}, headers=signed_in)
+        self.assertEqual(bad_args.json()['structuredContent']['state'], 'error')
+        self.assertEqual((await self.client.post(RESOURCE, json={})).status_code, 401)
+
+
+@unittest.skipUnless(os.getenv('WORKOUT_TEST_POSTGRES_DSN'), 'requires isolated test Postgres')
+class SharedAccountTest(unittest.TestCase):
+    def test_web_and_chatgpt_see_the_same_records(self):
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+
+        subject = f'user_{uuid4().hex}'
+        draft_id = f'v1:PULL A:{uuid4().hex}'
+
+        async def exercise():
+            app = make_app(os.environ['WORKOUT_TEST_POSTGRES_DSN'])
+            async with app.router.lifespan_context(app):
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as web:
+                    saved = await web.post('/api/tool', headers={'Authorization': f'Bearer web-{subject}'}, json={
+                        'name': 'save_draft', 'arguments': {'id': draft_id, 'revision': 0, 'data': {'memo': 'from web'}}})
+                    self.assertEqual(saved.json()['structuredContent']['revision'], 1)
+                    stranger = await web.post('/api/tool', headers={'Authorization': 'Bearer web-someone_else'},
+                                              json={'name': 'get_draft', 'arguments': {'id': draft_id}})
+                    self.assertIsNone(stranger.json()['structuredContent']['data'])
+
+                @asynccontextmanager
+                async def chatgpt():
+                    async with httpx.AsyncClient(transport=transport, headers={'Authorization': f'Bearer oauth-{subject}'}) as http:
+                        async with streamable_http_client(RESOURCE, http_client=http) as (read, write, _):
+                            async with ClientSession(read, write) as session:
+                                await session.initialize()
+                                yield session
+
+                async with chatgpt() as session:
+                    result = await session.call_tool('get_draft', {'id': draft_id})
+                    self.assertEqual(result.structuredContent['data'], {'memo': 'from web'})
+
+        asyncio.run(exercise())

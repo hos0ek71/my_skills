@@ -46,6 +46,16 @@ ChatGPT의 사용자 지정 MCP 서버에서 위 HTTPS 주소를 OAuth로 연결
 
 로컬 PostgreSQL 격리 테스트는 `WORKOUT_TEST_POSTGRES_DSN`에 전용 테스트 DB 연결을 설정한 후 `python -m unittest tests.test_hosted_demo tests.test_drive_import -v`로 실행한다.
 
+### 웹앱 (`/app`)
+
+같은 Vercel 배포에서 `https://<project>.vercel.app/app`으로 브라우저용 화면을 제공한다. iPhone·Android에서 홈 화면에 추가하면 앱처럼 열린다(`manifest.webmanifest`, 아이콘).
+
+- 화면은 ChatGPT 위젯(`frontend/widget.html`)을 그대로 쓰고, `frontend/web-auth.js`가 Clerk 로그인(clerk-js@6, @clerk/ui@1)을 붙인다.
+- 위젯은 `/api/tool`로 ChatGPT와 같은 6개 도구를 호출한다. 요청마다 `Authorization: Bearer <Clerk 세션 토큰>`을 보내고, 서버는 RS256 서명, 발급자, 만료, `azp`(이 사이트 출처)를 검사한다. 다른 사이트에서 받은 토큰이나 ChatGPT OAuth 토큰은 받지 않는다.
+- 세션 토큰과 ChatGPT OAuth 토큰은 발급자와 사용자 ID가 같으므로 `owner_for(issuer, subject)`가 같아 같은 기록을 본다.
+- 공개 키는 Clerk 개발 인스턴스면 발급자 주소에서 계산한다. 운영 인스턴스로 바꾸면 `WORKOUT_CLERK_PUBLISHABLE_KEY`를 설정한다.
+- 가입은 Clerk Access mode가 Invite-only이므로 다른 사용자는 Clerk 대시보드 Invitations로 초대한다. 개발 인스턴스는 사용자 100명 제한이 있다.
+
 ### Drive 기록 이관 (`scripts/import_drive.py`)
 
 Drive 원본은 수정하지 않는다. Drive에서 내려받은 사본을 Git 체크아웃 밖에 두고 `workout-mcp/`에서 실행한다.

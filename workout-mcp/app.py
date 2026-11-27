@@ -15,9 +15,11 @@ from backend.mcp_server import create_server
 from backend.oauth import OAuthTokenVerifier
 from backend.neon_service import NeonWorkoutService
 from backend.postgres_store import PostgresWorkoutStore
+from backend.web import SessionTokenVerifier, add_web_routes, publishable_key_for
 
 
-def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=None):
+def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=None,
+               session_verifier=None, publishable_key=None):
     resource = urlsplit(resource_url)
     if (resource.scheme != 'https' or not resource.hostname or resource.path != '/mcp'
             or resource.username or resource.query or resource.fragment):
@@ -27,9 +29,12 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
         parsed = urlsplit(url)
         if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.fragment:
             raise ValueError('Workout OAuth issuer and JWKS must use HTTPS')
-    if token_verifier is None:
+    origin = f'{resource.scheme}://{resource.netloc}'
+    if token_verifier is None or session_verifier is None:
         keys = PyJWKClient(keys_url, timeout=5)
-        token_verifier = OAuthTokenVerifier(issuer, resource_url, keys)
+        token_verifier = token_verifier or OAuthTokenVerifier(issuer, resource_url, keys)
+        # The web app's Clerk session tokens: same issuer and keys, issued to this origin only.
+        session_verifier = session_verifier or SessionTokenVerifier(issuer, [origin], keys)
     store = PostgresWorkoutStore(dsn)
     service = NeonWorkoutService(store)
     required_scopes = ['profile']
@@ -69,6 +74,10 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
             response.headers['Cache-Control'] = 'no-store'
         return response
 
+    add_web_routes(
+        api, service, issuer=issuer, origin=origin, verifier=session_verifier,
+        publishable_key=publishable_key or publishable_key_for(issuer),
+    )
     api.mount('/', mcp_app)
     return api
 
@@ -77,7 +86,10 @@ def from_environment():
     issuer = os.getenv('WORKOUT_OAUTH_ISSUER')
     resource = os.getenv('WORKOUT_MCP_RESOURCE_URL')
     if issuer and resource:
-        return create_app(issuer=issuer, resource_url=resource, jwks_url=os.getenv('WORKOUT_OAUTH_JWKS_URL'))
+        return create_app(
+            issuer=issuer, resource_url=resource, jwks_url=os.getenv('WORKOUT_OAUTH_JWKS_URL'),
+            publishable_key=os.getenv('WORKOUT_CLERK_PUBLISHABLE_KEY'),
+        )
 
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
