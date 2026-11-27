@@ -4,7 +4,7 @@ window.workoutWeb = (() => {
   let mounted = null;
   const ready = new Promise(resolve => { resolveReady = resolve; });
   const style = document.createElement('style');
-  style.textContent = 'body.signed-out #selector,body.signed-out #session,body.signed-out #status{display:none}'
+  style.textContent = 'body.signed-out #mode,body.signed-out #selector,body.signed-out #session,body.signed-out #status{display:none}'
     + '#webAuth{margin:4px 0 12px}#webAccount{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--sub)}'
     + '#webAccount button{padding:6px 10px;font-size:13px}#webSignIn{display:flex;justify-content:center}';
   document.head.append(style);
