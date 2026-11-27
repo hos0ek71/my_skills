@@ -32,6 +32,20 @@ python -m backend.mcp_server
 - MCP Apps 표준 JSON-RPC bridge: `ui/initialize`, `ui/notifications/initialized`, `ui/notifications/tool-result`, `tools/call`.
 - MCP 클라이언트 테스트에서 구조화된 응답, 화면 리소스, 초안 재조회, 저장 재시도 및 버전 충돌을 확인한다. 실제 ChatGPT 웹과 iPhone에서도 입력창 표시와 다시 열기 동작을 검증해야 한다.
 
+### Vercel HTTPS 합성 데모
+
+Vercel Hobby 프로젝트의 루트는 `workout-mcp/`, 프레임워크는 FastAPI로 설정한다. 별도 테스트용 Neon Free PostgreSQL을 연결해서 Vercel 환경에 `DATABASE_URL`을 설정한다.
+
+OAuth 2.1 제공자에는 배포된 `https://<project>.vercel.app/mcp`를 리소스로 등록한다. ChatGPT와 호환되는 OAuth 클라이언트 등록, PKCE, 해당 URL을 `aud`에 포함하는 RS256 JWT 액세스 토큰, `profile` 스코프가 필요하다. Vercel 프로젝트에 다음 값을 설정한다.
+
+- `WORKOUT_MCP_RESOURCE_URL`에는 동일한 공개 HTTPS MCP 주소를 넣는다.
+- `WORKOUT_OAUTH_ISSUER`에는 제공자의 메타데이터가 게시하는 정확한 발급자 주소를 넣는다.
+- `WORKOUT_OAUTH_JWKS_URL`은 공개 키 주소가 발급자 기준 `/.well-known/jwks.json`과 다를 때만 설정한다.
+
+ChatGPT의 사용자 지정 MCP 서버에서 위 HTTPS 주소를 OAuth로 연결한다. 이 합성 입력 전용 배포는 토큰의 발급자와 사용자 ID로 초안, 확인 토큰, 확정 기록을 분리한다. 위젯의 최근 기록은 로그인한 사용자의 Neon 확정 기록에서 읽는다. 준비 단계는 미리보기만 생성하며, 확인 단계는 PostgreSQL 트랜잭션에서 확정 기록과 재시도 응답을 함께 저장한다. 예전 익명 테스트 데이터나 Drive 기록의 이관은 하지 않는다.
+
+로컬 PostgreSQL 격리 테스트는 `WORKOUT_TEST_POSTGRES_DSN`에 전용 테스트 DB 연결을 설정한 후 `python -m unittest discover -s tests -p 'test_hosted_demo.py' -v`로 실행한다.
+
 ## 3. 설계 및 주요 상태
 
 ```

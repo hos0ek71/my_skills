@@ -4,7 +4,10 @@ import os
 from typing import Any
 
 from mcp import types
+from mcp.server.auth.provider import TokenVerifier
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 from .entry import ROOT, build_service
 from .service import Service
@@ -20,13 +23,20 @@ def _invoke(fn, *args) -> dict[str, Any]:
         return {'state': 'error', 'error': str(exc)}
 
 
-def create_server(service: Service, port: int = 8788) -> FastMCP:
+def create_server(
+    service: Service, port: int = 8788, *,
+    transport_security: TransportSecuritySettings | None = None,
+    auth: AuthSettings | None = None, token_verifier: TokenVerifier | None = None,
+) -> FastMCP:
     server = FastMCP(
         '운동 기록 앱',
         host='127.0.0.1',
         port=port,
         stateless_http=True,
         json_response=True,
+        transport_security=transport_security,
+        auth=auth,
+        token_verifier=token_verifier,
     )
     app_only = {'ui': {'visibility': ['app']}}
     read_only = types.ToolAnnotations(readOnlyHint=True)
@@ -69,7 +79,7 @@ def create_server(service: Service, port: int = 8788) -> FastMCP:
         ),
     )
     def commit_save(token: str) -> dict[str, Any]:
-        """확인 토큰으로 운동 기록을 저장하고 파일을 다시 읽어 검증합니다."""
+        """확인 토큰으로 운동 기록을 확정 저장합니다."""
         return _invoke(service.commit, token)
 
     return server

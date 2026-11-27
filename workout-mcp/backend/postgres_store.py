@@ -1,0 +1,177 @@
+"""User-scoped drafts, confirmations and exercise history in PostgreSQL."""
+
+import json
+import os
+from hashlib import sha256
+from uuid import uuid4
+
+import psycopg
+from mcp.server.auth.middleware.auth_context import get_access_token
+from psycopg.types.json import Jsonb
+
+from .workbook import Blocked
+
+
+def owner_key():
+    actor = get_access_token()
+    issuer = actor.claims.get('iss') if actor and actor.claims else None
+    if not issuer or not actor.subject:
+        raise Blocked('운동 기록을 사용하려면 로그인하세요.')
+    identity = json.dumps([issuer, actor.subject], separators=(',', ':')).encode('utf-8')
+    return sha256(identity).hexdigest()
+
+
+class PostgresWorkoutStore:
+    def __init__(self, dsn):
+        self.dsn = dsn
+
+    def connect(self):
+        return psycopg.connect(self.dsn or os.environ['DATABASE_URL'], connect_timeout=8)
+
+    def initialize(self):
+        with self.connect() as connection:
+            connection.execute('SELECT pg_advisory_xact_lock(87880001)')
+            connection.execute(
+                'CREATE TABLE IF NOT EXISTS workout_private_drafts ('
+                'owner TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL, '
+                'PRIMARY KEY (owner, id))'
+            )
+
+            connection.execute(
+                'CREATE TABLE IF NOT EXISTS workout_private_records ('
+                'owner TEXT NOT NULL, workout_date DATE NOT NULL, exercise TEXT NOT NULL, '
+                'routine TEXT NOT NULL, memo TEXT NOT NULL, record JSONB NOT NULL, '
+                'PRIMARY KEY (owner, workout_date, exercise))'
+            )
+            connection.execute(
+                'CREATE INDEX IF NOT EXISTS workout_private_recent '
+                'ON workout_private_records (owner, exercise, workout_date DESC)'
+            )
+            connection.execute(
+                'CREATE TABLE IF NOT EXISTS workout_private_confirmations ('
+                'owner TEXT NOT NULL, token TEXT NOT NULL, payload JSONB NOT NULL, '
+                'result JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, '
+                'PRIMARY KEY (owner, token))'
+            )
+
+    def read(self, draft_id):
+        key = (owner_key(), draft_id)
+        try:
+            with self.connect() as connection:
+                row = connection.execute(
+                    'SELECT revision, data FROM workout_private_drafts WHERE owner=%s AND id=%s', key,
+                ).fetchone()
+        except psycopg.Error:
+            raise Blocked('임시 기록 DB 조회 실패. 다시 시도하세요.') from None
+        return {'id': draft_id, 'revision': row[0], 'data': json.loads(row[1])} if row else {
+            'id': draft_id, 'revision': 0, 'data': None,
+        }
+
+    def save(self, draft_id, revision, encoded):
+        key = (owner_key(), draft_id)
+        try:
+            with self.connect() as connection:
+                if revision == 0:
+                    changed = connection.execute(
+                        'INSERT INTO workout_private_drafts (owner, id, revision, data) VALUES (%s, %s, 1, %s) '
+                        'ON CONFLICT (owner, id) DO NOTHING RETURNING revision',
+                        (*key, encoded),
+                    ).fetchone()
+                else:
+                    changed = connection.execute(
+                        'UPDATE workout_private_drafts SET revision=revision+1, data=%s '
+                        'WHERE owner=%s AND id=%s AND revision=%s RETURNING revision',
+                        (encoded, *key, revision),
+                    ).fetchone()
+                if not changed:
+                    current = connection.execute(
+                        'SELECT revision, data FROM workout_private_drafts WHERE owner=%s AND id=%s', key,
+                    ).fetchone()
+                    if current != (revision + 1, encoded):
+                        raise Blocked('다른 화면에서 임시 기록 수정됨. 덮어쓰기 차단')
+        except psycopg.Error:
+            raise Blocked('임시 기록 DB 저장 실패. 다시 시도하세요.') from None
+        return {'id': draft_id, 'revision': revision + 1}
+
+    def latest(self, exercises):
+        owner = owner_key()
+        try:
+            with self.connect() as connection:
+                rows = connection.execute(
+                    'SELECT DISTINCT ON (exercise) exercise, workout_date, record '
+                    'FROM workout_private_records WHERE owner=%s AND exercise=ANY(%s) '
+                    'ORDER BY exercise, workout_date DESC',
+                    (owner, exercises),
+                ).fetchall()
+        except psycopg.Error:
+            raise Blocked('확정 기록 DB 조회 실패. 다시 시도하세요.') from None
+        return {name: {**record, 'date': day.isoformat()} for name, day, record in rows}
+
+    def prepare(self, payload):
+        owner = owner_key()
+        token = uuid4().hex
+        try:
+            with self.connect() as connection:
+                if not self._new_records(connection, owner, payload):
+                    return {'state': 'duplicate', 'preview': payload, 'message': '이미 저장된 운동 기록입니다.'}
+                connection.execute(
+                    'INSERT INTO workout_private_confirmations (owner, token, payload) VALUES (%s,%s,%s)',
+                    (owner, token, Jsonb(payload)),
+                )
+        except psycopg.Error:
+            raise Blocked('저장 미리보기 DB 요청 실패. 다시 시도하세요.') from None
+        return {'state': 'prepared', 'token': token, 'preview': payload}
+
+    def commit(self, token):
+        owner = owner_key()
+        try:
+            with self.connect() as connection:
+                # Serialize commits for this owner, including commits from another app instance.
+                connection.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (owner,))
+                confirmation = connection.execute(
+                    'SELECT payload, result, created_at >= CURRENT_TIMESTAMP - INTERVAL \'15 minutes\' '
+                    'FROM workout_private_confirmations WHERE owner=%s AND token=%s',
+                    (owner, token),
+                ).fetchone()
+                if confirmation is None:
+                    raise Blocked('저장 확인 요청을 찾을 수 없습니다.')
+                payload, previous, valid = confirmation
+                if previous is not None:
+                    return previous
+                if not valid:
+                    raise Blocked('확인 시간이 지났습니다. 저장 미리보기를 다시 열어 주세요.')
+
+                records = self._new_records(connection, owner, payload)
+                for record in records:
+                    connection.execute(
+                        'INSERT INTO workout_private_records '
+                        '(owner, workout_date, exercise, routine, memo, record) VALUES (%s,%s,%s,%s,%s,%s)',
+                        (owner, payload['date'], record['name'], payload['routine'], payload['memo'], Jsonb(record)),
+                    )
+                result = {
+                    'state': 'verified', 'mode': 'neon-demo', 'preview': payload,
+                    'message': 'Neon에 운동 기록을 저장했습니다.' if records else '이미 저장된 운동 기록입니다.',
+                }
+                connection.execute(
+                    'UPDATE workout_private_confirmations SET result=%s WHERE owner=%s AND token=%s',
+                    (Jsonb(result), owner, token),
+                )
+        except psycopg.Error:
+            raise Blocked('운동 기록 DB 저장 실패. 같은 확인 요청으로 다시 시도하세요.') from None
+        return result
+
+    def _new_records(self, connection, owner, payload):
+        rows = connection.execute(
+            'SELECT exercise, record FROM workout_private_records '
+            'WHERE owner=%s AND workout_date=%s AND exercise=ANY(%s)',
+            (owner, payload['date'], [record['name'] for record in payload['records']]),
+        ).fetchall()
+        existing = dict(rows)
+        pending = []
+        for record in payload['records']:
+            previous = existing.get(record['name'])
+            if previous is None:
+                pending.append(record)
+            elif previous != record:
+                raise Blocked(f'같은 날짜에 다른 확정 기록이 있습니다. {record["name"]}')
+        return pending

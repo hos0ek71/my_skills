@@ -50,12 +50,19 @@ def goal(e,n,lo,hi):
     return [{'weight':e['weight'],'reps':str(x),'unit':e['unit'],'bodyweight':e['bodyweight']} for x in reps]
 
 class Service:
-    def __init__(self,repo,db):
+    def __init__(self,repo,db,*,draft_store=None):
         self.repo=repo; self.db=str(db); self.lock=RLock()
+        self.draft_store = draft_store
+        if db is None:
+            return
         with self.conn() as c: c.executescript('CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL, updated REAL NOT NULL); CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,data TEXT NOT NULL,state TEXT NOT NULL,result TEXT,created REAL NOT NULL);')
     def conn(self): return sqlite3.connect(self.db,timeout=15)
+    @property
+    def mode(self):
+        return self.repo.mode
+
     def open(self,routine=None):
-        return dict(mode=self.repo.mode,date=today(),routines=[{'id':k,'label':v['label']} for k,v in ROUTINES.items()],requested=routine)
+        return dict(mode=self.mode,date=today(),routines=[{'id':k,'label':v['label']} for k,v in ROUTINES.items()],requested=routine)
     def routine(self,routine):
         cfg=ROUTINES[routine]; result=dict(routine=routine,label=cfg['label'],date=today(),note=cfg.get('note',''),source_verified=False,exercises=[])
         try:
@@ -69,12 +76,16 @@ class Service:
             result['exercises'].append(dict(name=name,count=n,low=lo,high=hi,rest=rest,history=e,history_status=status,goal=goal(e,n,lo,hi)))
         return result
     def draft(self,id):
+        if self.draft_store is not None:
+            return self.draft_store.read(id)
         with self.conn() as c: r=c.execute('SELECT revision,data FROM drafts WHERE id=?',(id,)).fetchone()
         return {'id':id,'revision':r[0],'data':json.loads(r[1])} if r else {'id':id,'revision':0,'data':None}
     def save_draft(self,id,revision,data):
         encoded = canonical(data)
         if len(id) > 100 or len(encoded) > 100000:
             raise Blocked('임시 기록 크기 초과')
+        if self.draft_store is not None:
+            return self.draft_store.save(id, revision, encoded)
         with self.lock, self.conn() as connection:
             connection.execute('BEGIN IMMEDIATE')
             stored = connection.execute('SELECT revision, data FROM drafts WHERE id=?', (id,)).fetchone()

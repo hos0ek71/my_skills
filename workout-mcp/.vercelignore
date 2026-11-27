@@ -1,0 +1,10 @@
+.venv
+.vercel
+__pycache__
+.pytest_cache
+data
+tests
+.env
+.env.*
+*.xlsm
+*.sqlite3*
