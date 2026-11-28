@@ -4,6 +4,15 @@
 
 **Job Search MCP v5** · 단일 사용자 로컬 프로토타입 · 2026-11-26 통합 복구 검증 완료 (신규 실행 및 파일 첨부 검증은 남아 있음)
 
+## 이 저장소의 앱
+
+| 앱 | 실행 위치 | 문서 |
+| --- | --- | --- |
+| Job Search MCP v5 | Mac 로컬 + OpenAI Secure MCP Tunnel | 이 문서 |
+| 운동 기록 앱 | Vercel (ChatGPT 앱 + 웹앱) · Neon · Clerk | [workout-mcp/README.md](workout-mcp/README.md) |
+
+아래 내용은 Job Search MCP v5 기준이다.
+
 ## 핵심 기능
 
 - 사람인·잡코리아 등 채용공고 목록 HTML 추출 및 상세 수집, Notion 지원 이력 제외.
@@ -50,6 +59,7 @@ ChatGPT가 Notion 조회와 공고별 판단을 담당하며, MCP 서버는 정�
 | `job-serch/harness/` | 실행 순서, 매니페스트, 해시 및 결과 검증 |
 | `job-serch/mcp_server/` | MCP 서버, 상태 머신, 작업 큐, 테스트 |
 | `resume-forme/` | 이력서·자기소개서 작성 및 검토 스킬 |
+| `workout-mcp/` | 운동 기록 ChatGPT 앱·웹앱 (Vercel · Neon · Clerk). [문서](workout-mcp/README.md) |
 | `plugins/` | ChatGPT용 스킬 어댑터 |
 | `.github/workflows/` | 오프라인 테스트 및 원격 실행 경로 |
 
