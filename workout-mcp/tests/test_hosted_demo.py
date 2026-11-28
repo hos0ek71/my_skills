@@ -87,6 +87,7 @@ class HostedDemoTest(unittest.TestCase):
                     tools = {tool.name for tool in (await client.list_tools()).tools}
                     self.assertEqual(tools, {
                         'open_workout', 'get_routine', 'get_draft', 'save_draft', 'prepare_save', 'commit_save',
+                        'list_routines', 'propose_routine_change', 'apply_routine_change',
                     })
                     resource = await client.read_resource('ui://workout/v1.html')
                     self.assertIn('운동 기록', resource.contents[0].text)

@@ -58,6 +58,18 @@ class PostgresWorkoutStore:
                 'result JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, '
                 'PRIMARY KEY (owner, token))'
             )
+            # Every applied routine change is a new version; version 0 is the file default (no row).
+            connection.execute(
+                'CREATE TABLE IF NOT EXISTS workout_private_routines ('
+                'owner TEXT NOT NULL, version INTEGER NOT NULL, routines JSONB NOT NULL, note TEXT NOT NULL, '
+                'created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (owner, version))'
+            )
+            connection.execute(
+                'CREATE TABLE IF NOT EXISTS workout_private_routine_proposals ('
+                'owner TEXT NOT NULL, token TEXT NOT NULL, base_version INTEGER NOT NULL, routines JSONB NOT NULL, '
+                'note TEXT NOT NULL, summary JSONB NOT NULL, applied_version INTEGER, '
+                'created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (owner, token))'
+            )
 
     def read(self, draft_id):
         key = (owner_key(), draft_id)
@@ -180,3 +192,102 @@ class PostgresWorkoutStore:
             elif previous != record:
                 raise Blocked(f'{record["name"]}: 이 날짜에 다른 값으로 이미 저장된 기록이 있습니다. 저장된 기록은 아직 수정할 수 없습니다.')
         return pending
+
+    # Routine versions -------------------------------------------------------------------------
+
+    def _query(self, sql, params, message):
+        try:
+            with self.connect() as connection:
+                return connection.execute(sql, params).fetchall()
+        except psycopg.Error:
+            raise Blocked(message) from None
+
+    def current_routines(self):
+        rows = self._query(
+            'SELECT version, routines FROM workout_private_routines WHERE owner=%s ORDER BY version DESC LIMIT 1',
+            (owner_key(),), '루틴 DB 조회 실패. 다시 시도하세요.',
+        )
+        return (rows[0][0], rows[0][1]) if rows else (0, None)
+
+    def routine_version(self, version):
+        rows = self._query(
+            'SELECT routines FROM workout_private_routines WHERE owner=%s AND version=%s',
+            (owner_key(), version), '루틴 DB 조회 실패. 다시 시도하세요.',
+        )
+        if not rows:
+            raise Blocked(f'루틴 버전 {version}을(를) 찾을 수 없습니다.')
+        return rows[0][0]
+
+    def routine_history(self, limit=5):
+        rows = self._query(
+            'SELECT version, note, created_at, '
+            '(SELECT array_agg(r->>\'id\') FROM jsonb_array_elements(routines) r) '
+            'FROM workout_private_routines WHERE owner=%s ORDER BY version DESC LIMIT %s',
+            (owner_key(), limit), '루틴 DB 조회 실패. 다시 시도하세요.',
+        )
+        history = [{'version': v, 'note': note, 'applied_at': at.isoformat(), 'routine_ids': ids or []}
+                   for v, note, at, ids in rows]
+        return history + [{'version': 0, 'note': '기본 루틴', 'applied_at': None, 'routine_ids': None}]
+
+    def exercise_names(self):
+        rows = self._query(
+            'SELECT DISTINCT exercise FROM workout_private_records WHERE owner=%s ORDER BY exercise',
+            (owner_key(),), '운동 기록 DB 조회 실패. 다시 시도하세요.',
+        )
+        return [name for (name,) in rows]
+
+    def propose_routines(self, base_version, routines, note, summary):
+        owner, token = owner_key(), uuid4().hex
+        try:
+            with self.connect() as connection:
+                connection.execute(
+                    'DELETE FROM workout_private_routine_proposals WHERE owner=%s AND applied_version IS NULL '
+                    'AND created_at < CURRENT_TIMESTAMP - INTERVAL \'1 day\'', (owner,),
+                )
+                connection.execute(
+                    'INSERT INTO workout_private_routine_proposals (owner, token, base_version, routines, note, summary) '
+                    'VALUES (%s,%s,%s,%s,%s,%s)',
+                    (owner, token, base_version, Jsonb(routines), note, Jsonb(summary)),
+                )
+        except psycopg.Error:
+            raise Blocked('루틴 변경 미리보기 저장 실패. 다시 시도하세요.') from None
+        return token
+
+    def apply_routines(self, token):
+        owner = owner_key()
+        try:
+            with self.connect() as connection:
+                connection.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))', ('routines:' + owner,))
+                row = connection.execute(
+                    'SELECT base_version, routines, note, summary, applied_version, '
+                    'created_at >= CURRENT_TIMESTAMP - INTERVAL \'15 minutes\' '
+                    'FROM workout_private_routine_proposals WHERE owner=%s AND token=%s',
+                    (owner, token),
+                ).fetchone()
+                if row is None:
+                    raise Blocked('루틴 변경 제안을 찾을 수 없습니다. 미리보기를 다시 만들어 주세요.')
+                base_version, routines, note, summary, applied_version, fresh = row
+                if applied_version is not None:
+                    return {'state': 'applied', 'version': applied_version, 'already_applied': True,
+                            'lines': summary['lines'], 'message': '이미 적용된 변경입니다.'}
+                if not fresh:
+                    raise Blocked('루틴 변경 제안이 만료되었습니다(15분). 미리보기를 다시 만들어 주세요.')
+                current = connection.execute(
+                    'SELECT COALESCE(MAX(version), 0) FROM workout_private_routines WHERE owner=%s', (owner,),
+                ).fetchone()[0]
+                if current != base_version:
+                    raise Blocked('미리보기 이후 루틴이 바뀌었습니다. 지금 루틴으로 미리보기를 다시 만들어 주세요.')
+                version = current + 1
+                connection.execute(
+                    'INSERT INTO workout_private_routines (owner, version, routines, note) VALUES (%s,%s,%s,%s)',
+                    (owner, version, Jsonb(routines), note),
+                )
+                connection.execute(
+                    'UPDATE workout_private_routine_proposals SET applied_version=%s WHERE owner=%s AND token=%s',
+                    (version, owner, token),
+                )
+        except psycopg.Error:
+            raise Blocked('루틴 변경 적용 실패. 같은 제안으로 다시 시도하세요.') from None
+        return {'state': 'applied', 'version': version, 'previous_version': base_version, 'lines': summary['lines'],
+                'routine_ids': [r['id'] for r in routines],
+                'message': f'루틴을 버전 {version}으로 바꿨습니다. 버전 {base_version}으로 되돌릴 수 있습니다.'}

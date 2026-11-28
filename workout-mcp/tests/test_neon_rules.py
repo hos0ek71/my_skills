@@ -24,9 +24,16 @@ PULL_A = {
 }
 
 
+class DefaultRoutines:
+    """An account that has not changed its routines yet."""
+
+    def current_routines(self):
+        return 0, None
+
+
 class NeonNormalizeTest(unittest.TestCase):
     def setUp(self):
-        self.service = NeonWorkoutService(store=None)
+        self.service = NeonWorkoutService(store=DefaultRoutines())
 
     def test_failed_draft_now_normalizes(self):
         pullup, tbar = self.service.normalize(PULL_A)['records']

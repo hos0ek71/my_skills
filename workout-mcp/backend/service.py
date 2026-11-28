@@ -68,10 +68,17 @@ class Service:
     def mode(self):
         return self.repo.mode
 
+    def routines(self):
+        """Routine definitions in internal form; the file defaults outside the hosted app."""
+        return ROUTINES
+    def routine_config(self,routine):
+        config=self.routines().get(routine)
+        if config is None: raise Blocked(f'루틴을 찾을 수 없습니다: {routine}')
+        return config
     def open(self,routine=None):
-        return dict(mode=self.mode,date=today(),routines=[{'id':k,'label':v['label']} for k,v in ROUTINES.items()],requested=routine)
+        return dict(mode=self.mode,date=today(),routines=[{'id':k,'label':v['label']} for k,v in self.routines().items()],requested=routine)
     def routine(self,routine):
-        cfg=ROUTINES[routine]; result=dict(routine=routine,label=cfg['label'],date=today(),note=cfg.get('note',''),source_verified=False,exercises=[])
+        cfg=self.routine_config(routine); result=dict(routine=routine,label=cfg['label'],date=today(),note=cfg.get('note',''),source_verified=False,exercises=[])
         try:
             if cfg['exercises']:
                 raw,version=self.repo.read(); w=Workbook(raw); w.entries(); result.update(source_verified=True,version=version)
@@ -113,7 +120,7 @@ class Service:
     mixed_weights=False
 
     def normalize(self,p):
-        d=date.fromisoformat(p['date']).isoformat(); cfg=ROUTINES[p['routine']]; names={a[0] for a in cfg['exercises']}; seen=set(); records=[]
+        d=date.fromisoformat(p['date']).isoformat(); cfg=self.routine_config(p['routine']); names={a[0] for a in cfg['exercises']}; seen=set(); records=[]
         for rec in p['records']:
             name=rec['name']
             if name not in names: raise Blocked(f'{name}: 이 루틴에 없는 종목입니다.')

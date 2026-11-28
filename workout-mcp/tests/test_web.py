@@ -4,7 +4,7 @@ import time
 import unittest
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import httpx
@@ -83,6 +83,12 @@ class SessionTokenVerifierTest(unittest.TestCase):
 
 class WebRoutesTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # No database here: the account has not changed its routines, so the defaults apply.
+        from backend import routines
+        from backend.neon_service import NeonWorkoutService
+        stub = patch.object(NeonWorkoutService, 'routines', return_value=routines.default_internal())
+        stub.start()
+        self.addCleanup(stub.stop)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=make_app()), base_url=ORIGIN)
 
     async def asyncTearDown(self):

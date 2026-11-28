@@ -46,6 +46,18 @@ ChatGPT의 사용자 지정 MCP 서버에서 위 HTTPS 주소를 OAuth로 연결
 
 로컬 PostgreSQL 격리 테스트는 `WORKOUT_TEST_POSTGRES_DSN`에 전용 테스트 DB 연결을 설정한 후 `python -m unittest tests.test_hosted_demo tests.test_drive_import -v`로 실행한다.
 
+### 루틴 변경 (ChatGPT 대화)
+
+루틴은 계정별로 Neon에 버전으로 저장한다(`workout_private_routines`). 한 번도 바꾸지 않은 계정은 `config/routines.json`이 버전 0이다. 위젯과 웹앱은 현재 버전의 루틴을 읽는다.
+
+ChatGPT가 직접 호출하는 도구 3개(`visibility: app`이 아님):
+
+- `list_routines(version?)`: 현재 루틴 전체, 기록된 종목 이름(`known_exercises`), 최근 버전, 입력 제한. `version`을 주면 그 버전(되돌리기용).
+- `propose_routine_change(routines, note?)`: 변경 후 루틴 **전체**를 받아 검증하고 변경 내용(`lines`)과 기록 연결 경고(`warnings`)를 돌려준다. 저장하지 않는다. 빠진 루틴은 삭제로 본다.
+- `apply_routine_change(token)`: 사용자가 확인한 제안만 적용한다. 미리보기 이후 루틴이 바뀌었거나 15분이 지나면 거부하고, 같은 토큰 재호출은 같은 결과를 돌려준다.
+
+지난 기록과 다음 목표는 종목 이름으로 이어지므로, 기록에 없는 새 이름과 비슷한 기존 이름을 경고한다. 운동 기록 자체는 바뀌지 않는다. 배포 후 ChatGPT 앱 설정에서 "도구 새로 고침"을 해야 새 도구가 보인다.
+
 ### 웹앱 (`/app`)
 
 같은 Vercel 배포에서 `https://<project>.vercel.app/app`으로 브라우저용 화면을 제공한다. iPhone·Android에서 홈 화면에 추가하면 앱처럼 열린다(`manifest.webmanifest`, 아이콘).
