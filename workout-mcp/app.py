@@ -1,0 +1,103 @@
+"""Vercel ASGI entry point for the authenticated, per-account workout app."""
+
+import os
+from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI
+from jwt import PyJWKClient
+from mcp.server.auth.settings import AuthSettings
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
+
+from backend.mcp_server import create_server
+from backend.oauth import OAuthTokenVerifier
+from backend.neon_service import NeonWorkoutService
+from backend.postgres_store import PostgresWorkoutStore
+from backend.web import SessionTokenVerifier, add_web_routes, publishable_key_for
+
+
+def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=None,
+               session_verifier=None, publishable_key=None):
+    resource = urlsplit(resource_url)
+    if (resource.scheme != 'https' or not resource.hostname or resource.path != '/mcp'
+            or resource.username or resource.query or resource.fragment):
+        raise ValueError('WORKOUT_MCP_RESOURCE_URL must be the public HTTPS /mcp URL')
+    keys_url = jwks_url or issuer.rstrip('/') + '/.well-known/jwks.json'
+    for url in (issuer, keys_url):
+        parsed = urlsplit(url)
+        if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.fragment:
+            raise ValueError('Workout OAuth issuer and JWKS must use HTTPS')
+    origin = f'{resource.scheme}://{resource.netloc}'
+    if token_verifier is None or session_verifier is None:
+        keys = PyJWKClient(keys_url, timeout=5)
+        token_verifier = token_verifier or OAuthTokenVerifier(issuer, resource_url, keys)
+        # The web app's Clerk session tokens: same issuer and keys, issued to this origin only.
+        session_verifier = session_verifier or SessionTokenVerifier(issuer, [origin], keys)
+    store = PostgresWorkoutStore(dsn)
+    service = NeonWorkoutService(store)
+    required_scopes = ['profile']
+    mcp = create_server(
+        service, token_verifier=token_verifier,
+        auth=AuthSettings(
+            issuer_url=issuer, resource_server_url=resource_url, required_scopes=required_scopes,
+            validate_token_resource=True,
+        ),
+        transport_security=TransportSecuritySettings(
+            allowed_hosts=[resource.netloc],
+            allowed_origins=['https://chatgpt.com'],
+        ),
+    )
+    mcp_app = mcp.streamable_http_app()
+
+    @asynccontextmanager
+    async def lifespan(_):
+        await run_in_threadpool(store.initialize)
+        async with mcp.session_manager.run():
+            yield
+
+    api = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @api.get('/.well-known/oauth-protected-resource/mcp')
+    async def protected_resource():
+        # The issuer in discovery must match the provider's metadata exactly.
+        return {
+            'resource': resource_url, 'authorization_servers': [issuer],
+            'scopes_supported': required_scopes, 'bearer_methods_supported': ['header'],
+        }
+
+    @api.middleware('http')
+    async def prevent_draft_caching(request, call_next):
+        response = await call_next(request)
+        if request.url.path == '/mcp':
+            response.headers['Cache-Control'] = 'no-store'
+        return response
+
+    add_web_routes(
+        api, service, issuer=issuer, origin=origin, verifier=session_verifier,
+        publishable_key=publishable_key or publishable_key_for(issuer),
+    )
+    api.mount('/', mcp_app)
+    return api
+
+
+def from_environment():
+    issuer = os.getenv('WORKOUT_OAUTH_ISSUER')
+    resource = os.getenv('WORKOUT_MCP_RESOURCE_URL')
+    if issuer and resource:
+        return create_app(
+            issuer=issuer, resource_url=resource, jwks_url=os.getenv('WORKOUT_OAUTH_JWKS_URL'),
+            publishable_key=os.getenv('WORKOUT_CLERK_PUBLISHABLE_KEY'),
+        )
+
+    api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @api.api_route('/mcp', methods=['GET', 'POST', 'DELETE'])
+    async def unavailable():
+        return JSONResponse({'error': 'Workout OAuth is not configured'}, status_code=503)
+
+    return api
+
+
+app = from_environment()
