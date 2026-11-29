@@ -144,7 +144,8 @@ def make_rows(csv_path, scratch, judgments, checked_date, use_guro, weights, sco
 
     original_columns = {}
     used = set(RANK_COLUMNS)
-    for column in rows[0]:
+    columns = rows[0] if rows else ()
+    for column in columns:
         if column is None:
             raise ValueError("CSV 헤더보다 데이터 열이 더 많습니다.")
         alias = column

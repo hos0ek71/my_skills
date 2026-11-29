@@ -34,21 +34,34 @@ def stage_root(root, create=False):
     private_dir(root, create=create)
     return private_dir(root / "staged", create=create)
 
-def read_regular(path, limit, private=False):
+def read_regular(path, limit, private=False, *, dir_fd=None, owned=False, settle=0):
     # O_NONBLOCK avoids blocking on a FIFO before fstat. Do not follow symlinks.
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     with os.fdopen(fd, "rb") as f:
         st = os.fstat(f.fileno())
         if not stat.S_ISREG(st.st_mode):
             raise StageError("Only regular files are allowed.")
         if private and (st.st_uid != os.getuid() or st.st_mode & 0o077 or st.st_nlink != 1):
             raise StageError("Staged files must be private, owned regular files without hard links.")
+        if owned and (st.st_uid != os.getuid() or st.st_nlink != 1):
+            raise StageError("Input file must be owned by the operator and have no hard links.")
+        if settle and time.time_ns() - max(st.st_mtime_ns, st.st_ctime_ns) < settle * 10**9:
+            raise UnsettledFile("Input file is still settling.")
         if not 0 < st.st_size <= limit:
             raise StageError("File is empty or exceeds the size limit.")
         data = f.read(limit + 1)
-        if not 0 < len(data) <= limit:
-            raise StageError("File is empty or exceeds the size limit.")
+        after = os.fstat(f.fileno())
+        if len(data) != st.st_size or stamp(st) != stamp(after):
+            raise UnsettledFile("Input file changed while being read.")
         return data
+
+class UnsettledFile(StageError):
+    pass
+
+
+def stamp(st):
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_nlink
+
 
 def write_private(path, data):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -76,7 +89,7 @@ def stage_files(root, sources):
         records = []
         total = 0
         for i, source in enumerate(sources, 1):
-            data = read_regular(source, min(MAX_FILE, MAX_TOTAL-total))
+            data = read_regular(source, min(MAX_FILE, MAX_TOTAL-total), owned=True)
             total += len(data)
             name = f"page-{i:03}.html"
             write_private(temp / name, data)

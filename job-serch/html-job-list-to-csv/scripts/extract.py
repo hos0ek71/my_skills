@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -140,12 +141,56 @@ def detail_id(url, domain, path_pattern):
     return ""
 
 
+def saramin_page(document, source):
+    page = numeric_id(query_value(source, "recruitPage") or query_value(source, "page"))
+    page = page or numeric_id(document.root.find(css="pagination").find("span", "page").text())
+    if not page and urlsplit(source).path == "/zf_user/jobs/list/job-category":
+        return "1"  # The initial saved search URL has no page parameter.
+    return page
+
+
+def saramin_renewed_scope(document):
+    return document.root.find_id("default_list_wrap").find("section", "list_recruiting")
+
+
+def saramin_renewed_rows(document, source):
+    body = saramin_renewed_scope(document).find(css="list_body")
+    page = saramin_page(document, source)
+    rows = []
+    for card in body.parts:
+        if not isinstance(card, Element) or "list_item" not in card.classes:
+            continue
+        box = card.find(css="box_item")
+        if not box.tag:  # In-list promotional tiles have no job box.
+            continue
+        link = box.find(css="job_tit").find("a", "str_tit")
+        parsed = urlsplit(safe_url(link.attrs.get("href"), SARAMIN))
+        job_id = ""
+        if parsed.hostname in {"saramin.co.kr", "www.saramin.co.kr"} and parsed.path == SARAMIN_JOB:
+            job_id = numeric_id(query_value(parsed.geturl(), "rec_idx"))
+            card_id = card.attrs.get("id") or ""
+            if card_id.startswith("rec-") and card_id != f"rec-{job_id}":
+                job_id = ""
+        info = box.find(css="recruit_info")
+        rows.append({
+            "페이지": page,
+            "기업명": box.find(css="company_nm").find(css="str_tit").text(),
+            "공고명": clean(link.attrs.get("title") or link.text()),
+            "근무지역": info.find(css="work_place").text(),
+            "경력": info.find(css="career").text(),
+            "학력": info.find(css="education").text(),
+            "직무태그": box.find(css="job_sector").text(),
+            "마감표시": box.find(css="support_info").find(css="date").text(),
+            "공고ID": job_id,
+            "공고URL": f"{SARAMIN}{SARAMIN_JOB}?rec_idx={job_id}" if job_id else "",
+        })
+    return rows
+
+
 def saramin_rows(document, source):
     main = document.root.find_id("recruit_info_list")
     scope = main if main.tag else document.root
-    page = numeric_id(query_value(source, "recruitPage"))
-    if not page:
-        page = numeric_id(document.root.find(css="pagination").find("span", "page").text())
+    page = saramin_page(document, source)
     rows = []
     for card in scope.find_all("div", "item_recruit"):
         title_node = card.find(css="job_tit")
@@ -160,10 +205,12 @@ def saramin_rows(document, source):
             continue
         title = (link.attrs.get("title") or "").strip() or "".join(link.text_parts()).strip()
         title = title or title_node.text()
-        if not title:
-            raise ValueError("사람인 목록에서 제목을 읽을 수 없는 공고가 있습니다")
         job_id = numeric_id(query_value(url, "rec_idx")) if known_link else ""
-        job_id = job_id or numeric_id(card.attrs.get("value"))
+        fallback_id = numeric_id(card.attrs.get("value"))
+        if known_link and fallback_id and job_id and fallback_id != job_id:
+            job_id = ""
+        elif known_link:
+            job_id = job_id or fallback_id
         condition = card.find(css="job_condition")
         cells = [part.text() for part in condition.parts
                  if isinstance(part, Element) and part.tag == "span"]
@@ -174,7 +221,7 @@ def saramin_rows(document, source):
             "직무태그": card.find(css="job_sector").text(),
             "마감표시": card.find(css="job_date").find(css="date").text(),
             "공고ID": job_id,
-            "공고URL": f"{SARAMIN}{SARAMIN_JOB}?rec_idx={job_id}" if job_id else url if known_link else "",
+            "공고URL": f"{SARAMIN}{SARAMIN_JOB}?rec_idx={job_id}" if job_id else "",
         }
         if len(cells) >= 4:
             row.update(zip(("근무지역", "경력", "학력", "고용형태"), cells[:4]))
@@ -182,10 +229,14 @@ def saramin_rows(document, source):
     return rows
 
 
-def jobkorea_rows(document, source):
+def jobkorea_page(document, source):
     current = document.root.find_id("dvGIPaging").find(css="now")
     page = numeric_id(current.attrs.get("data-page") or current.text())
-    page = page or numeric_id(query_value(source, "Page") or query_value(source, "page"))
+    return page or numeric_id(query_value(source, "Page") or query_value(source, "page"))
+
+
+def jobkorea_rows(document, source):
+    page = jobkorea_page(document, source)
     rows = []
     for listing in document.root.find_all(css="tplJobList"):
         if "AgiList" in listing.classes:
@@ -194,8 +245,10 @@ def jobkorea_rows(document, source):
             body = card.find(css="tplTit")
             link = body.find("strong").find("a")
             url = safe_url(link.attrs.get("href"), JOBKOREA)
-            job_id = detail_id(url, "jobkorea.co.kr", r"/recruit/gi_read/([0-9]+)/?")
-            if not job_id or not link.text():
+            parsed = urlsplit(url)
+            job_id = detail_id(url, "jobkorea.co.kr", r"/recruit/gi_read/([0-9]+)(?:/ext)?/?")
+            suffix = "/Ext" if parsed.path.lower().rstrip("/").endswith("/ext") else ""
+            if not body.tag:  # Layout/separator row.
                 continue
             row = {
                 "페이지": page,
@@ -204,7 +257,7 @@ def jobkorea_rows(document, source):
                 "직무태그": " ".join(filter(None, (body.find(css="dsc").text(), card.find(css="time").text()))),
                 "마감표시": card.find(css="date").text(),
                 "공고ID": job_id,
-                "공고URL": f"{JOBKOREA}/Recruit/GI_Read/{job_id}",
+                "공고URL": f"{JOBKOREA}/Recruit/GI_Read/{job_id}{suffix}" if job_id else "",
             }
             conditions = [node.text() for node in body.find(css="etc").find_all(css="cell")]
             if len(conditions) >= 4:
@@ -416,22 +469,147 @@ def read_rows(path):
             if row.get("공고URL") and not safe_url(row["공고URL"]):
                 raise ValueError("공고URL은 HTTP(S) 절대 주소여야 합니다")
         return rows
+    rows, report = inspect_file(path, allow_unidentified=True)
+    if report["status"] not in {"ok", "empty", "missing_fields"} or (not rows and report["status"] != "empty"):
+        raise ValueError(f'자동 추출할 공고가 없습니다 ({report["status"]}). 저장된 공고 카드나 표를 확인하세요')
+    return rows
+
+
+def inspect_file(path, allow_unidentified=False):
+    report = dict(name=path.name, status="invalid_format", site=None, structure=None,
+                  source=None, page=None, cards=0, extracted=0, failed=0, missing_fields={},
+                  duplicates=0)
     if path.suffix.lower() not in {".html", ".htm"}:
-        raise ValueError("HTML(.html, .htm) 또는 추출한 JSON(.json) 파일을 지정하세요")
-    data = path.read_bytes()
+        return [], report
+    try:
+        data = path.read_bytes()
+        report["sha256"] = hashlib.sha256(data).hexdigest()
+        return inspect_html(data, report, allow_unidentified)
+    except UnicodeError:
+        return [], report
+    except (OSError, ValueError, RecursionError) as exc:
+        report.update(status="parse_error", error=type(exc).__name__)
+        return [], report
+
+
+def inspect_html(data, report, allow_unidentified):
     try:
         html = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         html = data.decode("cp949")
+    if not re.search(r"(?i)<(?:!doctype\s+html|!--|[a-z][\w:-]*(?=[\s/>]))", html):
+        return [], report
     document = Document(html)
     source = document.source_url()
-    extractors = (saramin_rows, jobkorea_rows, linkareer_rows, jumpit_rows, wanted_detail_rows, wanted_rows, structured_rows)
-    for extract in extractors:
-        rows = extract(document, source)
-        if rows:
-            return rows
-    raise ValueError("자동 추출할 공고가 없습니다. 저장된 공고 카드나 표를 확인하세요")
+    parsed = urlsplit(source)
+    host = parsed.hostname or ""
+    # Search queries can contain private values.
+    listing_path = parsed.path if parsed.path in {
+        "/zf_user/jobs/list/job-category", "/zf_user/search/recruit", "/recruit/joblist"
+    } else ""
+    report["source"] = f"{parsed.scheme}://{host}{listing_path}" if host else None
+    if host in {"saramin.co.kr", "www.saramin.co.kr", "m.saramin.co.kr"}:
+        report["site"] = "saramin"
+    elif host in {"jobkorea.co.kr", "www.jobkorea.co.kr", "m.jobkorea.co.kr"}:
+        report["site"] = "jobkorea"
 
+    scope = document.root
+    renewed = saramin_renewed_scope(document)
+    classic = scope.find_id("recruit_info_list")
+    if renewed.tag:
+        scope = renewed
+        adapters = (("saramin", "renewed", saramin_renewed_rows),)
+    elif classic.tag or (report["site"] == "saramin" or not host) and scope.find(css="item_recruit").tag:
+        scope = classic if classic.tag else scope
+        adapters = (("saramin", "classic", saramin_rows),)
+    elif scope.find(css="tplJobList").tag:
+        adapters = (("jobkorea", "tplJobList", jobkorea_rows),)
+    elif report["site"] in {"saramin", "jobkorea"} and (
+            parsed.path.startswith("/zf_user/jobs/list/") or parsed.path.lower() == "/recruit/joblist"):
+        adapters = ()
+    else:
+        adapters = (
+            ("linkareer", "recruit-list-table", linkareer_rows),
+            ("jumpit", "position-card", jumpit_rows),
+            ("wanted", "detail", wanted_detail_rows),
+            ("wanted", "job-card", wanted_rows),
+            (None, "json-ld", structured_rows),
+        )
+
+    candidates = []
+    for site, structure, adapter in adapters:
+        candidates = adapter(document, source)
+        if candidates or site in {"saramin", "jobkorea"}:
+            report.update(site=site or report["site"], structure=structure)
+            break
+    if report["site"] == "saramin":
+        report["page"] = saramin_page(document, source) or None
+    elif report["site"] == "jobkorea":
+        report["page"] = jobkorea_page(document, source) or None
+    if report["page"] and report["site"] in {"saramin", "jobkorea"} and host and listing_path:
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        if report["site"] == "saramin":
+            # Normalize first-page defaults and discard observed pagination UI metadata.
+            ui = {"page", "recruitPage", "panel_type", "isAjaxRequest", "type", "is_param",
+                  "isSearchResultEmpty", "isSectionHome", "searchParamCount", "tab"}
+            query.setdefault("page_count", ["50"])
+            query.setdefault("sort", ["RL"])
+        else:
+            ui = {"page", "Page"}
+        params = sorted((k, v) for k, v in query.items() if k not in ui)
+        report["search"] = hashlib.sha256(repr((host, parsed.path, params)).encode()).hexdigest()[:16]
+
+    rows = []
+    required = ("기업명", "공고명", "공고ID", "공고URL")
+    if allow_unidentified and report["structure"] == "json-ld":
+        required = ("공고명",)  # Preserve the standalone JSON-LD export behavior.
+    for row in candidates:
+        missing = [key for key in required if not row.get(key)]
+        if missing:
+            for key in missing:
+                report["missing_fields"][key] = report["missing_fields"].get(key, 0) + 1
+        else:
+            rows.append(row)
+    status = "unsupported_structure"
+    if candidates:
+        status = "ok" if len(rows) == len(candidates) else "missing_fields"
+    elif report["site"] in {"saramin", "jobkorea"}:
+        marker_scopes = [scope] if report["structure"] else []
+        if report["structure"] == "tplJobList":
+            marker_scopes = [node for node in scope.find_all(css="tplJobList") if "AgiList" not in node.classes]
+        empty_markers = ("no_result", "no_search", "no_search_result", "noList", "noData")
+        if any(re.search(r"(?:검색 결과|채용정보|공고).{0,15}없", marker.text())
+               for box in marker_scopes for css in empty_markers for marker in box.find_all(css=css)):
+            status = "empty"
+        elif report["structure"] and any(x.attrs.get("src") for x in scope.find_all("script")):
+            status = "dynamic_content"
+    report.update(status=status, cards=len(candidates), extracted=len(rows), failed=len(candidates) - len(rows))
+    return rows, report
+
+
+def page_anomalies(files):
+    groups = {}
+    for report in files:
+        if report["status"] in {"ok", "empty", "missing_fields"} and report.get("search"):
+            groups.setdefault(report["search"], set()).add(int(report["page"]))
+    gaps = []
+    for search, pages in groups.items():
+        ordered = sorted(pages)
+        intervals = [[left + 1, right - 1] for left, right in zip(ordered, ordered[1:]) if right > left + 1]
+        if intervals:
+            missing = [page for left, right in intervals for page in range(left, min(right + 1, left + 100))]
+            gaps.append({"search": search, "missing": missing, "intervals": intervals})
+    return gaps
+
+
+def posting_key(row):
+    parsed = urlsplit(row.get("공고URL", ""))
+    if not parsed.hostname or not row.get("공고ID"):
+        return None
+    host = parsed.hostname.removeprefix("www.").removeprefix("m.")
+    if host == "jumpit.saramin.co.kr":
+        host = "jumpit.co.kr"
+    return host, row["공고ID"]
 
 def csv_value(text):
     text = text.strip()
@@ -442,18 +620,41 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", nargs="+", type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--report", type=Path, help="Save per-file extraction results and preserve valid rows.")
     args = parser.parse_args()
 
-    rows = []
+    rows, reports, seen = [], [], set()
     for path in args.sources:
-        try:
-            extracted = read_rows(path)
-        except (OSError, ValueError, RecursionError) as error:
-            parser.exit(1, f"{path}: {error}\n")
-        rows.extend(extracted)
-        print(f"{path.name}: {len(extracted)}건")
-    if not rows:
+        if args.report and path.suffix.lower() != ".json":
+            extracted, report = inspect_file(path)
+        else:
+            try:
+                extracted = read_rows(path)
+                report = {"name": path.name, "status": "ok" if extracted else "empty",
+                          "cards": len(extracted), "extracted": len(extracted), "failed": 0,
+                          "duplicates": 0}
+            except (OSError, ValueError, RecursionError) as error:
+                if not args.report:
+                    parser.exit(1, f"{path}: {error}\n")
+                extracted = []
+                report = {"name": path.name, "status": "parse_error", "error": type(error).__name__,
+                          "cards": 0, "extracted": 0, "failed": 0, "duplicates": 0}
+        for row in extracted:
+            key = posting_key(row) if args.report else None
+            if key and key in seen:
+                report["duplicates"] += 1
+                continue
+            if key:
+                seen.add(key)
+            rows.append(row)
+        reports.append(report)
+        print(f'{path.name}: {len(extracted)}건 ({report["status"]})')
+    if not rows and not args.report:
         parser.exit(1, "저장할 공고가 없습니다.\n")
+    if args.report:
+        with args.report.open("x", encoding="utf-8") as file:
+            json.dump({"version": 1, "files": reports, "duplicates": sum(f["duplicates"] for f in reports),
+                       "page_gaps": page_anomalies(reports), "unique_rows": len(rows)}, file, ensure_ascii=False)
 
     try:
         with args.output.open("x", encoding="utf-8-sig", newline="") as file:

@@ -3,6 +3,7 @@
 import argparse
 import re
 import sys
+from textwrap import indent
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -65,10 +66,10 @@ def main():
         if flags:
             record += "필터 후보: " + " / ".join(flags) + "\n"
         if not IT_TITLE.search(title(row)):
-            candidates[row_id] = record + body[:600]
+            candidates[row_id] = record + indent(body[:600], "    ")
             if row_id not in included:
                 continue
-        review.append(record + body)
+        review.append(record + indent(body, "    "))
     if included - candidates.keys():
         parser.error(f"제목 선별 후보에 없는 row_id: {sorted(included - candidates.keys())}")
 

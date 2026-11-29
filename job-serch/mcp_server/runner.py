@@ -1,9 +1,9 @@
 """Single-tenant job runner. No arbitrary commands or paths."""
 import hashlib
+import fcntl
 import http.client
 import importlib
 import importlib.metadata
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -12,16 +12,19 @@ import socket
 import subprocess
 import sys
 import threading
-import ssl
+import stat
 from urllib.parse import urlsplit
 import uuid
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
-from stage_inputs import load_staged, StageError
+from stage_inputs import (BATCH_ID, MAX_FILES, MAX_FILE, MAX_TOTAL, StageError,
+                          UnsettledFile, load_staged, private_dir, read_regular,
+                          stamp, write_private)
 
-HARNESS = Path(__file__).resolve().parents[1] / "harness/run.py"
-MAX_FILE = 12 * 1024 * 1024
-MAX_TOTAL = 64 * 1024 * 1024
+ROOT = Path(__file__).resolve().parents[1]
+HARNESS = ROOT / "harness/run.py"
+sys.path.insert(0, str(ROOT / "rank-companies/scripts"))
+from safe_http import PinnedHTTPSConnection, public_address
 MAX_RUNS = 20
 
 def sha(data):
@@ -29,7 +32,12 @@ def sha(data):
 
 def save(path, obj):
     temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+    try:
+        write_private(temp, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+    except FileExistsError:
+        # A previous process can leave a scratch file during an interrupted write.
+        temp = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
+        write_private(temp, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
     temp.replace(path)
 
 class UploadError(ValueError):
@@ -93,37 +101,6 @@ def approved_file_host(file, hosts):
                           observed_host=host)
     return host
 
-def public_address(value):
-    ip = ipaddress.ip_address(value)
-    if not ip.is_global or ip.is_multicast or ip.is_reserved:
-        return False
-    if ip.version == 6:
-        # Exclude scoped, mapped, transition and well-known NAT64 addresses.
-        return (ip.scope_id is None and ip.ipv4_mapped is None
-                and ip.sixtofour is None and ip.teredo is None
-                and ip in ipaddress.ip_network("2000::/3"))
-    return True
-
-class PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """Connect to the checked sockaddr without resolving the hostname again."""
-    def __init__(self, host, addresses, timeout=30):
-        self.tls_context = ssl.create_default_context()
-        super().__init__(host, port=443, timeout=timeout, context=self.tls_context)
-        self.addresses = addresses
-
-    def connect(self):
-        for family, socktype, proto, _, sockaddr in self.addresses:
-            raw = socket.socket(family, socktype, proto)
-            try:
-                raw.settimeout(self.timeout)
-                raw.connect(sockaddr)
-                # Keep the original DNS name for certificate validation and SNI.
-                self.sock = self.tls_context.wrap_socket(raw, server_hostname=self.host)
-                return
-            except OSError:
-                raw.close()
-        raise OSError("Could not connect to a validated public address")
-
 def download(file, hosts, limit):
     host = approved_file_host(file, hosts)
     try:
@@ -157,21 +134,45 @@ def download(file, hosts, limit):
     return data
 
 class Runner:
-    def __init__(self, root, hosts, fetch=download, harness=HARNESS):
-        self.root = Path(root).resolve()
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    def __init__(self, root, hosts, fetch=download, harness=HARNESS, *, inbox=None, settle_seconds=3):
+        self.root = private_dir(Path(root).expanduser().absolute(), create=True)
+        self.inbox = Path(inbox).expanduser().absolute() if inbox is not None else None
+        self.settle_seconds = settle_seconds
+        # Kernel-owned lock survives a dead MCP worker while its harness child exits.
+        fd = os.open(self.root / ".runner.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        self.process_lock = os.fdopen(fd, "rb")
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o077:
+                raise ValueError("Invalid runner lock")
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except Exception:
+            self.process_lock.close()
+            raise
         self.hosts = {h.strip().lower() for h in hosts if h.strip()}
         self.fetch = fetch
         self.harness = Path(harness).resolve()
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.lock = threading.RLock()
         # Single server process only. Mark interrupted executions fail-closed.
-        for p in self.root.glob("*/state.json"):
-            s = json.loads(p.read_text())
-            if s["status"] in {"running", "queued"}:
-                s["status"] = "failed"
-                s["error"] = "Runner restarted; create a fresh run"
-                save(p, s)
+        for p in self.run_paths():
+            state = self.state(p)
+            if state["status"] in {"running", "queued", "uploading"}:
+                state.update(status="failed", error="RUN_INTERRUPTED")
+                save(p / "state.json", state)
+
+    def run_paths(self):
+        return [p for p in self.root.iterdir()
+                if BATCH_ID.fullmatch(p.name) and (p / "state.json").is_file() and not p.is_symlink()]
+
+    def close(self):
+        self.pool.shutdown()
+        self.process_lock.close()
+
+    def __del__(self):
+        lock = getattr(self, "process_lock", None)
+        if lock is not None:
+            lock.close()
 
     def path(self, run_id):
         if not re.fullmatch(r"[0-9a-f]{32}", run_id):
@@ -179,10 +180,12 @@ class Runner:
         p = self.root / run_id
         if not p.is_dir() or p.is_symlink():
             raise ValueError("Unknown run")
-        return p
+        return private_dir(p)
 
     def validate_scope(self, applied, scope):
-        if not isinstance(applied, list) or not all(isinstance(n,str) and n.strip() for n in applied):
+        if (not isinstance(applied, list) or len(applied) > 10_000
+                or not all(isinstance(n, str) and 0 < len(n) <= 512 and n.strip() for n in applied)
+                or not isinstance(scope, str) or len(scope) > 512):
             raise UploadError("INVALID_APPLIED", "Applied names must be a list of nonempty company names.")
         # Reuse the original scope validator. Never fabricate Notion counts.
         import runpy
@@ -215,28 +218,28 @@ class Runner:
         applied_digest = sha(json.dumps(applied, ensure_ascii=False).encode("utf-8"))
         # Single-server lock prevents duplicate runs for the same local snapshot.
         with self.lock:
-            for state_path in self.root.glob("*/state.json"):
-                state = self.state(state_path.parent)
+            for path in self.run_paths():
+                state = self.state(path)
                 if state.get("source_batch") != batch_id:
                     continue
                 if state.get("scope") != scope or state.get("applied_sha256") != applied_digest:
                     raise UploadError("STAGED_BATCH_ALREADY_USED", "This batch was used with different inputs; stage again.")
                 if state["status"] == "uploading" or not state.get("files"):
-                    raise UploadError("STAGED_IMPORT_INCOMPLETE", "A prior local import did not complete; stage again.", run_id=state_path.parent.name)
-                return {"run_id": state_path.parent.name, **state}
+                    raise UploadError("STAGED_IMPORT_INCOMPLETE", "A prior local import did not complete; stage again.", run_id=path.name)
+                return {"run_id": path.name, **state}
             try:
                 inputs = load_staged(self.root, batch_id)
             except (StageError, OSError) as exc:
                 raise UploadError("INVALID_STAGED_BATCH", "Local batch unavailable, expired or invalid; stage the originals again.") from None
             return self.store_inputs(inputs, applied, scope, source_batch=batch_id)
 
-    def store_inputs(self, inputs, applied, scope, source_batch=None):
+    def store_inputs(self, inputs, applied, scope, source_batch=None, **provenance):
         with self.lock:
-            if len(list(self.root.glob("*/state.json"))) >= MAX_RUNS:
+            if len(self.run_paths()) >= MAX_RUNS:
                 raise ValueError("Run quota reached; operator must purge expired runs")
             p = self.root / uuid.uuid4().hex
             p.mkdir(mode=0o700)
-            source = {"source_batch":source_batch} if source_batch else {}
+            source = {"source_batch": source_batch, **provenance} if source_batch else provenance
             save(p / "state.json", {"status":"uploading", **source})
         try:
             records = []
@@ -246,7 +249,7 @@ class Runner:
                 if total > MAX_TOTAL or not 0 < len(data) <= MAX_FILE:
                     raise UploadError("FILE_SIZE_LIMIT", "Total upload limit exceeded.")
                 target = f"page-{i:03}.html"
-                (p / target).write_bytes(data)
+                write_private(p / target, data)
                 records.append({"name":target,"original_name":Path(name).name,"bytes":len(data),"sha256":sha(data)})
             save(p / "applied.json", applied)
             state = {"status":"uploaded","files":records,"scope":scope,"applied_sha256":sha((p/"applied.json").read_bytes()), **source}
@@ -260,7 +263,7 @@ class Runner:
             raise UploadError("UPLOAD_FAILED", "Upload failed before execution; inspect operator logs.", run_id=p.name) from None
 
     def state(self, p):
-        return json.loads((p / "state.json").read_text())
+        return json.loads(read_regular(p / "state.json", 256 * 1024, owned=True))
 
     def health(self):
         packages = {}
@@ -282,7 +285,8 @@ class Runner:
                 "default_observed_azure_host_count": len(OBSERVED_AZURE_FILE_HOSTS),
                 "file_host_policy_version": 2,
                 "network_verified": False, "deployment": "single-tenant prototype",
-                "upload_protocol": "file-object-v2", "diagnostics_version": 8,
+                "upload_protocol": "file-object-v2", "diagnostics_version": 9,
+                "inbox_protocol": "local-inbox-v1" if self.inbox else None,
                 "local_staging_protocol": "local-snapshot-v1",
                 "local_staging_supported": True,
                 "python_version": sys.version.split()[0], "python_supported": sys.version_info >= (3, 10),
@@ -323,6 +327,12 @@ class Runner:
         if manifest.is_file():
             m = json.loads(manifest.read_text())
             state["harness"] = {k:m.get(k) for k in ("status","collection","listing_rows","result")}
+            extraction = m.get("extraction")
+            if extraction:
+                original = {f["name"]: f["original_name"] for f in state.get("files", [])}
+                state["harness"]["extraction"] = {**extraction, "files": [
+                    {**f, "original_name": original.get(f["name"], f["name"])}
+                    for f in extraction["files"]]}
             steps = m.get("steps", {})
             labels = ("build","collect","pack","outputs")
             state["harness"]["steps"] = {k:{"status":steps.get(k,{}).get("status","pending"),
@@ -332,9 +342,15 @@ class Runner:
             state["harness"]["verified_steps"] = sum(steps.get(k,{}).get("status")=="verified" for k in labels)
             state["harness"]["total_steps"] = len(labels)
             state["harness"]["failed_step"] = next((k for k in labels if steps.get(k,{}).get("status")=="failed"),None)
-            state["harness"]["can_repair_pack"] = (state["status"]=="failed" and m.get("status")=="failed"
-                and all(steps.get(k,{}).get("status")=="verified" for k in ("build","collect"))
-                and steps.get("pack",{}).get("status")=="failed")
+            incomplete = lambda name: steps.get(name, {}).get("status") in {"running", "failed"}
+            stopped = state["status"] == "failed" and m.get("status") in {"running", "failed"}
+            attempts = state.get("retries", {})
+            build_verified = steps.get("build", {}).get("status") == "verified"
+            collect_verified = steps.get("collect", {}).get("status") == "verified"
+            state["harness"]["can_retry_collect"] = (stopped and build_verified and not attempts.get("collect")
+                and (incomplete("collect") or not steps.get("collect")))
+            state["harness"]["can_repair_pack"] = (stopped and build_verified and collect_verified
+                and not attempts.get("pack") and (incomplete("pack") or not steps.get("pack")))
             state["harness"]["can_retry_finalize"] = (state["status"]=="failed" and m.get("status")=="failed"
                 and all(steps.get(k,{}).get("status")=="verified" for k in ("build","collect","pack"))
                 and steps.get("outputs",{}).get("status")=="failed")
@@ -345,6 +361,10 @@ class Runner:
                     state["harness"]["listing_rows"] = sum(1 for _ in csv.DictReader(handle))
             if state["harness"]["collection"] is None and steps.get("collect",{}).get("status")=="verified":
                 state["harness"]["collection"] = json.loads((p/"work/summary.json").read_text()).get("statuses")
+        if state["status"] == "awaiting_judgments":
+            draft = self.judgment_draft(p / "judgment-draft.json")
+            if draft:
+                state["judgment_progress"] = {"saved": len(draft), "row_ids": [x["row_id"] for x in draft]}
         state["run_id"] = run_id
         state["workflow"] = self.next_action(state)
         return state
@@ -359,7 +379,7 @@ class Runner:
             action = "advance_pipeline"
         elif status == "awaiting_judgments" or h.get("can_retry_finalize"):
             action = "review_and_submit_judgments"
-        elif h.get("can_repair_pack"):
+        elif h.get("can_repair_pack") or h.get("can_retry_collect"):
             action = "advance_pipeline"
         elif status in {"complete","partial"}:
             action = "download_and_verify"
@@ -369,7 +389,7 @@ class Runner:
                 "delivery_verified":False, "requires_client":action in {"review_and_submit_judgments","download_and_verify","inspect_execution_log"},
                 "blocked":status=="failed" and action=="inspect_execution_log"}
 
-    def advance(self, run_id, judgments=None, wait_seconds=8):
+    def advance(self, run_id, judgments=None, wait_seconds=8, *, merge_judgments=False):
         """Idempotent continuation; never invent judgments or claim client delivery."""
         import time
         if type(wait_seconds) is not int or not 0 <= wait_seconds <= 10:
@@ -380,10 +400,14 @@ class Runner:
             h = s.get("harness",{})
             if status == "uploaded":
                 self.enqueue(run_id,"start")
-            elif h.get("can_repair_pack"):
-                self.enqueue(run_id,"repair_pack")
+            elif h.get("can_repair_pack") or h.get("can_retry_collect"):
+                self.resume(run_id)
             elif (status=="awaiting_judgments" or h.get("can_retry_finalize")) and judgments is not None:
                 try:
+                    if merge_judgments:
+                        judgments = self.merge_judgments(run_id, judgments, h.get("listing_rows"))
+                        if judgments is None:
+                            return self.status(run_id)
                     self.enqueue(run_id,"finalize",judgments)
                 except UploadError as exc:
                     if exc.code != "INVALID_JUDGMENTS":
@@ -397,6 +421,8 @@ class Runner:
             if s["status"] not in {"queued","running"} or time.monotonic() >= deadline:
                 break
             time.sleep(min(0.25,max(0,deadline-time.monotonic())))
+        if s["status"] == "awaiting_judgments" and s.get("harness", {}).get("listing_rows") == 0:
+            return self.advance(run_id, judgments=[], wait_seconds=max(0, int(deadline - time.monotonic())))
         if s["workflow"]["next_action"]=="review_and_submit_judgments":
             s["review_files"]=self.outputs(run_id)
         elif s["workflow"]["next_action"]=="download_and_verify":
@@ -417,19 +443,189 @@ class Runner:
         uploaded = self.upload_staged(batch_id, applied, scope)
         return self.advance(uploaded["run_id"], wait_seconds=wait_seconds)
 
+    def scan_inbox(self):
+        if self.inbox is None:
+            raise UploadError("INBOX_NOT_CONFIGURED", "Configure a dedicated inbox on the Mac.")
+        fd = None
+        try:
+            fd = os.open(self.inbox, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+            info = os.fstat(fd)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise UploadError("INBOX_UNSAFE_DIRECTORY", "The inbox must be operator-owned with mode 0700.")
+            entries = sorted(os.listdir(fd))
+            filenames = [name for name in entries if Path(name).suffix.lower() in {".html", ".htm"}]
+            if len(filenames) > MAX_FILES:
+                raise UploadError("INBOX_FILE_LIMIT", "The inbox contains more than 30 HTML files.")
+            files = {}
+            total = 0
+            for name in filenames:
+                try:
+                    before = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    data = read_regular(name, min(MAX_FILE, MAX_TOTAL - total), dir_fd=fd,
+                                        owned=True, settle=self.settle_seconds)
+                    if stamp(before) != stamp(os.stat(name, dir_fd=fd, follow_symlinks=False)):
+                        raise UnsettledFile("Input was replaced.")
+                except (UnsettledFile, FileNotFoundError):
+                    raise UploadError("INBOX_UNSETTLED", "Wait for the file save to finish.", filename=name) from None
+                except (StageError, OSError):
+                    raise UploadError("INBOX_UNSAFE_FILE", "Check HTML ownership, links, format and size.", filename=name) from None
+                total += len(data)
+                files.setdefault(sha(data), (name, data))
+            pending = (".part", ".download", ".crdownload", ".tmp")
+            if any(name.lower().endswith(pending) for name in entries) or sorted(os.listdir(fd)) != entries:
+                raise UploadError("INBOX_UNSETTLED", "Wait for active downloads and file saves to finish.")
+            return files
+        except FileNotFoundError:
+            if fd is None:
+                raise UploadError("INBOX_NOT_FOUND", "Create the dedicated inbox with mode 0700 on the Mac.") from None
+            raise
+        except OSError:
+            raise UploadError("INBOX_UNSAFE_DIRECTORY", "The dedicated inbox could not be opened safely.") from None
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def inbox_selection(self, files):
+        if not files:
+            return "empty", {}, None
+        history = [(p, self.state(p)) for p in self.run_paths()]
+        history = [(p, s) for p, s in history if s.get("input_mode") == "inbox" and s.get("files")]
+        history.sort(key=lambda pair: (pair[0] / "state.json").stat().st_mtime_ns, reverse=True)
+        seen = {f["sha256"] for _, state in history for f in state["files"]}
+        new = {key: value for key, value in files.items() if key not in seen}
+        pending = [(p, state) for p, state in history
+                   if state["status"] in {"queued", "running", "uploaded", "awaiting_judgments"}
+                   and any(f["sha256"] in files for f in state["files"])]
+        if len(pending) > 1 or (pending and new):
+            raise UploadError("INBOX_AMBIGUOUS", "The inbox matches unfinished work and another input set.",
+                              run_ids=[p.name for p, _ in pending], new_files=len(new))
+        if new:
+            return "new", new, None
+        if pending:
+            return "existing", {}, pending[0][0].name
+        # A fresh chat can recover one run if the inbox still matches its inputs.
+        for p, state in history:
+            if set(files) == {f["sha256"] for f in state["files"]}:
+                return "existing", {}, p.name
+        return "already_processed", {}, None
+
+    def inbox_status(self):
+        with self.lock:
+            files = self.scan_inbox()
+            status, new, run_id = self.inbox_selection(files)
+            result = {"status": status, "unique_files": len(files), "new_files": len(new)}
+            if run_id:
+                result.update(run_id=run_id, run_status=self.state(self.path(run_id))["status"])
+            return result
+
+    def begin_inbox(self, applied, scope, wait_seconds=8):
+        self.check_wait(wait_seconds)
+        self.validate_scope(applied, scope)
+        with self.lock:
+            status, new, run_id = self.inbox_selection(self.scan_inbox())
+            if status == "new":
+                run_id = self.store_inputs(new.values(), applied, scope, input_mode="inbox")["run_id"]
+            if run_id is None:
+                return {"status": status}
+            state = self.state(self.path(run_id))
+            expected = sha(json.dumps(applied, ensure_ascii=False).encode("utf-8"))
+            if state["scope"] != scope or state["applied_sha256"] != expected:
+                raise UploadError("NOTION_SNAPSHOT_CHANGED", "The existing run used a different Notion snapshot.",
+                                  run_id=run_id)
+        return self.advance(run_id, wait_seconds=wait_seconds)
+
+    def verified_snapshot(self, path, state):
+        try:
+            files = state["files"]
+            if not 1 <= len(files) <= MAX_FILES:
+                raise ValueError("Invalid file count")
+            applied = read_regular(path / "applied.json", 8 * 1024 * 1024, owned=True)
+            if sha(applied) != state["applied_sha256"]:
+                raise ValueError("Invalid Notion hash")
+            snapshot, total = [], 0
+            for index, record in enumerate(files, 1):
+                if record["name"] != f"page-{index:03}.html":
+                    raise ValueError("Invalid input filename")
+                data = read_regular(path / record["name"], min(MAX_FILE, MAX_TOTAL - total), owned=True)
+                if len(data) != record["bytes"] or sha(data) != record["sha256"]:
+                    raise ValueError("Invalid input hash")
+                total += len(data)
+                snapshot.append((record["original_name"], data))
+            return snapshot, json.loads(applied)
+        except (OSError, ValueError, TypeError, KeyError):
+            raise UploadError("RUN_INPUT_INTEGRITY", "Run input is missing or failed snapshot validation.",
+                              run_id=path.name) from None
+
+    def replay(self, run_id, wait_seconds=8, *, applied=None, scope=None):
+        self.check_wait(wait_seconds)
+        import runpy
+        with self.lock:
+            path = self.path(run_id)
+            state = self.state(path)
+            if state["status"] not in {"failed", "partial"}:
+                raise UploadError("REPLAY_BLOCKED", "Replay requires a failed or partial run.", run_id=run_id)
+            snapshot, saved_applied = self.verified_snapshot(path, state)
+            if (scope is None) != (applied is None):
+                raise UploadError("INVALID_NOTION_SCOPE", "Pass refreshed names and counts together.")
+            if scope is None:
+                scope, applied = state["scope"], saved_applied
+            self.validate_scope(applied, scope)
+            ns = runpy.run_path(str(self.harness))
+            scripts = ns["artifact_hashes"](ns["SCRIPTS"])
+            revision = sha(json.dumps([scripts, applied, scope], sort_keys=True).encode("utf-8"))
+            for candidate in self.run_paths():
+                child = self.state(candidate)
+                if child.get("parent_run") == run_id and child.get("replay_revision") == revision:
+                    if not child.get("files"):
+                        raise UploadError("REPLAY_BLOCKED", "A previous replay did not import the snapshot.", run_id=candidate.name)
+                    child_id = candidate.name
+                    break
+            else:
+                provenance = {"parent_run": run_id, "replay_revision": revision}
+                if "input_mode" in state:
+                    provenance["input_mode"] = state["input_mode"]
+                child_id = self.store_inputs(snapshot, applied, scope, **provenance)["run_id"]
+        return self.advance(child_id, wait_seconds=wait_seconds)
+
+    @staticmethod
+    def check_wait(value):
+        if type(value) is not int or not 0 <= value <= 10:
+            raise UploadError("INVALID_WAIT", "wait_seconds must be 0–10")
+
     def list_runs(self):
         """Recover persisted IDs after a chat disconnect; no signed URLs or content."""
         with self.lock:
-            paths=sorted(self.root.glob("*/state.json"),key=lambda p:p.stat().st_mtime,reverse=True)
+            paths = sorted(self.run_paths(), key=lambda p: (p / "state.json").stat().st_mtime, reverse=True)
             result=[]
             for p in paths[:MAX_RUNS]:
-                s=self.state(p.parent)
-                result.append({"run_id":p.parent.name,"status":s["status"],
+                s=self.state(p)
+                result.append({"run_id":p.name,"status":s["status"],
                     "files":[f["original_name"] for f in s.get("files",[])],
                     "phase":s.get("phase")})
             return result
 
-    def validate_judgments(self, run_id, judgments):
+    def merge_judgments(self, run_id, judgments, total):
+        if type(total) is not int:
+            raise UploadError("FINALIZATION_BLOCKED", "The verified listing count is unavailable.")
+        result = self.validate_judgments(run_id, judgments, require_all=False)
+        if not result["valid"]:
+            raise UploadError("INVALID_JUDGMENTS", "Correct all listed errors and resubmit.", errors=result["errors"])
+        p = self.path(run_id)
+        draft = p / "judgment-draft.json"
+        previous = self.judgment_draft(draft)
+        merged = {item["row_id"]: item for item in previous}
+        merged.update((item["row_id"], item) for item in judgments)
+        combined = [merged[i] for i in sorted(merged)]
+        save(draft, combined)
+        return combined if len(combined) == total else None
+
+    @staticmethod
+    def judgment_draft(path):
+        if path.exists():
+            return json.loads(read_regular(path, 32 * 1024 * 1024, private=True))
+        return []
+
+    def validate_judgments(self, run_id, judgments, *, require_all=True):
         from datetime import datetime
         from zoneinfo import ZoneInfo
         import runpy
@@ -442,12 +638,18 @@ class Runner:
             ns = runpy.run_path(str(self.harness))
             try:
                 errors = ns["validate_finalization"](p/"work",m,judgments,
-                    datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat(),True)
+                    datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat(), True, require_all=require_all)
             except (ValueError, OSError, KeyError, TypeError, ns["GateError"]) as exc:
                 raise UploadError("FINALIZATION_BLOCKED", self.safe_diagnostic(exc), run_id=run_id) from None
             errors = [{**e,"message":self.safe_diagnostic(e["message"])} for e in errors]
             return {"run_id":run_id,"valid":not errors,"errors":errors,
                     "judgment_count":len(judgments) if isinstance(judgments,list) else None}
+
+    def resume(self, run_id):
+        with self.lock:
+            status = self.status(run_id).get("harness", {})
+            phase = "retry_collect" if status.get("can_retry_collect") else "repair_pack"
+            return self.enqueue(run_id, phase)
 
     def enqueue(self, run_id, phase, judgments=None):
         with self.lock:
@@ -456,23 +658,25 @@ class Runner:
             if phase == "start":
                 if s["status"] != "uploaded":
                     raise ValueError("Start requires uploaded inputs")
-                for f in s["files"]:
-                    if sha((p/f["name"]).read_bytes()) != f["sha256"]:
-                        raise ValueError("Input hash mismatch")
-                if sha((p/"applied.json").read_bytes()) != s["applied_sha256"]:
-                    raise ValueError("Applied hash mismatch")
+                self.verified_snapshot(p, s)
                 args = ["start","--html",*[str(p/f["name"]) for f in s["files"]],
                         "--applied",str(p/"applied.json"),"--notion-scope",s["scope"],
                         "--out",str(p/"work")]
-            elif phase == "repair_pack":
-                if not self.status(run_id).get("harness",{}).get("can_repair_pack"):
-                    raise ValueError("Repair requires verified build and collect and failed pack")
-                for f in s["files"]:
-                    if sha((p/f["name"]).read_bytes()) != f["sha256"]:
-                        raise ValueError("Input hash mismatch")
-                if sha((p/"applied.json").read_bytes()) != s["applied_sha256"]:
-                    raise ValueError("Applied hash mismatch")
-                args = ["start","--resume","--repair-pack","--out",str(p/"work")]
+            elif phase in {"repair_pack", "retry_collect"}:
+                flag = "can_repair_pack" if phase == "repair_pack" else "can_retry_collect"
+                if not self.status(run_id).get("harness", {}).get(flag):
+                    raise ValueError("No eligible failed phase to resume")
+                self.verified_snapshot(p, s)
+                import runpy
+                ns = runpy.run_path(str(self.harness))
+                manifest = json.loads((p / "work/manifest.json").read_text())
+                try:
+                    ns["preflight"](manifest)
+                except ns["GateError"] as exc:
+                    raise UploadError("REPLAY_REQUIRED", self.safe_diagnostic(exc), run_id=run_id) from None
+                step = "pack" if phase == "repair_pack" else "collect"
+                s.setdefault("retries", {})[step] = 1
+                args = ["start", "--resume", "--out", str(p / "work")]
             elif phase == "finalize":
                 if s["status"] not in {"awaiting_judgments","failed"} or not isinstance(judgments,list):
                     raise ValueError("Finalize requires completed start and judgments array")
@@ -483,7 +687,7 @@ class Runner:
                     previous=(p/"judgments.json").read_bytes()
                     archive=p/("judgments-"+sha(previous)+".json")
                     if not archive.exists():
-                        archive.write_bytes(previous)
+                        write_private(archive, previous)
                 save(p/"judgments.json", judgments)
                 args = ["finalize","--out",str(p/"work"),"--judgments",str(p/"judgments.json"),"--guro-estimate"]
             else:
@@ -504,7 +708,8 @@ class Runner:
             env["TZ"] = "Asia/Seoul"
             with (p/"execution.log").open("ab") as log:
                 proc = subprocess.run([sys.executable,"-I",str(self.harness),*args],
-                                      stdout=log,stderr=log,timeout=5400,env=env)
+                                      stdout=log,stderr=log,timeout=14_400,env=env,
+                                      pass_fds=(self.process_lock.fileno(),))
             m = json.loads((p/"work/manifest.json").read_text())
             allowed = {"awaiting_judgments"} if args[0]=="start" else {"complete","partial"}
             s.update(exit_code=proc.returncode,status=m["status"] if proc.returncode==0 and m["status"] in allowed else "failed")
@@ -519,7 +724,7 @@ class Runner:
         if state["status"] not in permitted:
             if final or not self.status(run_id).get("harness",{}).get("can_retry_finalize"):
                 raise ValueError("Output unavailable in current state")
-        work = p/"work"
+        work = (p / "work").resolve()
         if final:
             m = json.loads((work/"manifest.json").read_text())
             paths = [Path(x) for x in m["result"]["paths"]]
@@ -541,7 +746,12 @@ class Runner:
         meta = next((x for x in self.outputs(run_id,final) if x["name"]==name),None)
         if meta is None or type(offset) is not int or not 0<=offset<=meta["bytes"]:
             raise ValueError("Invalid output name or offset")
-        data = (self.path(run_id)/"work"/name).read_bytes()
+        path = self.path(run_id) / "work" / name
+        if path.is_symlink():
+            raise ValueError("Output must be a regular file")
+        data = path.read_bytes()
+        if sha(data) != meta["sha256"]:
+            raise ValueError("Output hash mismatch")
         if final:
             part = data[offset:offset+12288]
             return {**meta,"offset":offset,"next_offset":offset+len(part) if offset+len(part)<len(data) else None,"base64":base64.b64encode(part).decode()}
