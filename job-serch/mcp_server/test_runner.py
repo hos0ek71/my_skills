@@ -84,6 +84,58 @@ class RunnerTest(unittest.TestCase):
             with self.assertRaises(UploadError):
                 approved_file_host({"download_url": "https://" + host + "/x"}, set())
 
+    def test_observed_azure_host_only(self):
+        host = "oaisdmntpraustraliaeast.blob.core.windows.net"
+        self.runner.hosts.clear()
+        self.files[0]["download_url"] = "https://" + host + "/container/object?sig=fixture"
+        self.assertEqual(approved_file_host(self.files[0], set()), host)
+        self.assertEqual(self.runner.upload(self.files, ["test"], self.scope)["status"], "uploaded")
+        self.assertEqual(self.runner.health()["default_observed_azure_host_count"], 1)
+        self.assertEqual(self.runner.health()["file_host_policy_version"], 2)
+        self.assertEqual(self.runner.health()["diagnostics_version"], 7)
+        with self.assertRaises(UploadError):
+            approved_file_host(self.files[0], {"files.oaiusercontent.com"})
+        self.assertEqual(approved_file_host(self.files[0], {host}), host)
+        for rejected in (
+            "oaisdmntprfake.blob.core.windows.net",
+            "oaisdmntpraustraliaeast2.blob.core.windows.net",
+            "anotheraccount.blob.core.windows.net",
+            "oaisdmntpraustraliaeast.dfs.core.windows.net",
+            "oaisdmntpraustraliaeast.blob.core.windows.net.evil.example",
+            "oaisdmntpraustraliaeast.blob.core.windows.net.",
+            "fake.oaisdmntpraustraliaeast.blob.core.windows.net",
+        ):
+            with patch("runner.socket.getaddrinfo") as dns:
+                with self.assertRaises(UploadError) as err:
+                    download({"download_url": "https://" + rejected + "/x?sig=fixture"}, set(), 100)
+                self.assertEqual(err.exception.code, "FILE_HOST_NOT_APPROVED")
+                dns.assert_not_called()
+                self.assertNotIn("fixture", str(err.exception))
+
+    def test_azure_download_uses_same_network_guards(self):
+        host = "oaisdmntpraustraliaeast.blob.core.windows.net"
+        file = {"download_url": "https://" + host + "/container/object?sig=fixture"}
+        private = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))
+        with patch("runner.socket.getaddrinfo", return_value=[private]), patch("runner.PinnedHTTPSConnection") as cls:
+            with self.assertRaises(UploadError) as err:
+                download(file, set(), 100)
+            self.assertEqual(err.exception.code, "NON_PUBLIC_FILE_HOST")
+            cls.assert_not_called()
+        public = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+        with patch("runner.socket.getaddrinfo", return_value=[public]), patch("runner.PinnedHTTPSConnection") as cls:
+            conn = cls.return_value
+            response = conn.getresponse.return_value.__enter__.return_value
+            response.status = 302
+            with self.assertRaises(UploadError) as err:
+                download(file, set(), 100)
+            self.assertEqual(err.exception.code, "FILE_REDIRECT_BLOCKED")
+            cls.assert_called_once_with(host, [public])
+            response.read.assert_not_called()
+            response.status = 200
+            response.length = 0
+            response.read.return_value = b"<html>fixture</html>"
+            self.assertEqual(download(file, set(), 100), b"<html>fixture</html>")
+
     def test_non_public_or_mixed_dns_rejected(self):
         file = {"download_url": "https://files.oaiusercontent.com/x"}
         good = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
