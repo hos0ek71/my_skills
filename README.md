@@ -91,7 +91,7 @@ tunnel-client doctor --profile job-search
 tunnel-client run --profile job-search
 ```
 
-[ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 터널을 등록하고 도구 13개를 확인한다. 무해한 테스트 HTML로 파일 전송을 검증한 뒤 신뢰할 수 있는 정확한 호스트만 `JOB_SEARCH_FILE_HOSTS`에 지정한다. 설정 변경 시 터널을 재시작한다. API 키·서명된 URL·실제 Notion 데이터를 Git에 기록하지 않는다.
+[ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 터널을 등록하고 도구 13개를 확인한다. 무해한 테스트 HTML로 파일 전송을 검증한다. v6부터 기본 ChatGPT 파일 호스트 정책을 사용하며 `JOB_SEARCH_FILE_HOSTS`는 검증된 정확한 호스트로 기본 정책을 대체할 때만 설정한다. 기존 수동 설정이 있다면 제거하고 터널을 재시작한다. API 키·서명된 URL·실제 Notion 데이터를 Git에 기록하지 않는다.
 
 ## 빠른 실행 / 업데이트
 
@@ -112,11 +112,11 @@ if [[ -z "$CONTROL_PLANE_API_KEY" ]]; then
   export CONTROL_PLANE_API_KEY
   echo
 fi
-export JOB_SEARCH_FILE_HOSTS='<verified-file-host>'
+unset JOB_SEARCH_FILE_HOSTS
 tunnel-client run --profile job-search
 ```
 
-다른 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 준비 상태를 확인한다. 앱의 도구 목록을 새로고침하고 별도 설치한 스킬도 최신 버전으로 갱신한다. ChatGPT에서 `diagnostics_version: 5` 및 도구 13개 인식을 확인한다.
+다른 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 준비 상태를 확인한다. 앱의 도구 목록을 새로고침하고 별도 설치한 스킬도 최신 버전으로 갱신한다. ChatGPT에서 `diagnostics_version: 6`, `file_host_policy: chatgpt-default` 및 도구 13개 인식을 확인한다.
 
 ## 전체 실행 흐름 (v5)
 
