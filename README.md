@@ -2,16 +2,14 @@
 
 개인 AI 에이전트용 스킬과 실행 하네스를 관리하는 저장소. AI의 비정형 판단과 Python의 결정적 실행·검증을 분리하여 채용공고 검색 및 지원서 작성 업무의 재현성을 높인다.
 
-**Job Search MCP v5** · 단일 사용자 로컬 프로토타입 · 2026-11-26 통합 복구 검증 완료 (신규 실행 및 파일 첨부 검증은 남아 있음)
+**Job Search MCP v9** · Mac 전용 입력 폴더와 검증된 Python 하네스 · [운영 가이드](job-serch/mcp_server/README.md) · [연구와 검증](job-serch/PIPELINE-V9.md)
 
 ## 이 저장소의 앱
 
 | 앱 | 실행 위치 | 문서 |
 | --- | --- | --- |
-| Job Search MCP v5 | Mac 로컬 + OpenAI Secure MCP Tunnel | 이 문서 |
+| Job Search MCP v9 | Mac 로컬 + OpenAI Secure MCP Tunnel | 이 문서 |
 | 운동 기록 앱 | Vercel (ChatGPT 앱 + 웹앱) · Neon · Clerk | [workout-mcp/README.md](workout-mcp/README.md) |
-
-아래 내용은 Job Search MCP v5 기준이다.
 
 ## 핵심 기능
 
@@ -19,18 +17,20 @@
 - 취업 기준과 프로젝트 경험에 근거한 AI 평가, 순위·근거 CSV 생성.
 - 원본 Python 하네스의 단계별 실행, 입력·스크립트·산출물 SHA-256 검증.
 - MCP 상태 머신, 통합 실행 도구, 지속 저장된 Run ID 기반 복구.
-- 판정 사전 검증 및 실패한 Pack/Finalize의 제한적 재실행.
+- 전용 입력 폴더 자동 탐색, 판정 묶음 저장, 실패한 Collect/Pack/Outputs의 제한적 재실행.
 
 ## 시스템 아키텍처
 
 ```mermaid
 flowchart TD
-    U["사용자: HTML 첨부"] --> C["ChatGPT + Skill"]
+    U["사용자: HTML 저장 및 플러그인 호출"] --> C["ChatGPT + Skill"]
+    U --> I["Mac 전용 입력 폴더"]
+    I --> R
     N["Notion: 지원 이력 / 취업 기준 / 프로젝트"] -->|"전체 view 우선 조회"| C
     C <-->|"MCP 호출 / 응답"| T["OpenAI Secure MCP Tunnel"]
     subgraph Local["MacBook: 로컬 실행 환경"]
-        TC["tunnel-client"] <-->|stdio| S["MCP server.py: 13개 도구"]
-        S --> R["runner.py: v5 상태 머신 / 단일 작업 큐"]
+        TC["tunnel-client"] <-->|stdio| S["MCP server.py: 17개 도구"]
+        S --> R["runner.py: 상태 머신 / 단일 작업 큐"]
         R --> H["Python harness/run.py"]
         H --> B["Build: HTML 추출 / 지원 이력 제외"]
         B --> F["Collect: 상세 공고 수집"]
@@ -91,7 +91,7 @@ tunnel-client doctor --profile job-search
 tunnel-client run --profile job-search
 ```
 
-[ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 터널을 등록하고 도구 14개를 확인한다. 무해한 테스트 HTML로 파일 전송을 검증한다. v6부터 기본 ChatGPT 파일 호스트 정책을 사용하며 `JOB_SEARCH_FILE_HOSTS`는 검증된 정확한 호스트로 기본 정책을 대체할 때만 설정한다. v7은 실제 첨부 전달에서 관찰된 Azure 계정 한 개를 정확한 호스트로 추가하며 Azure 전체 또는 접두사 패턴은 허용하지 않는다. 기존 수동 설정이 있다면 제거하고 터널을 재시작한다. API 키·서명된 URL·실제 Notion 데이터를 Git에 기록하지 않는다.
+[ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 터널을 등록하고 도구 17개를 확인한다. 무해한 테스트 HTML로 파일 전송을 검증한다. v6부터 기본 ChatGPT 파일 호스트 정책을 사용하며 `JOB_SEARCH_FILE_HOSTS`는 검증된 정확한 호스트로 기본 정책을 대체할 때만 설정한다. v7은 실제 첨부 전달에서 관찰된 Azure 계정 한 개를 정확한 호스트로 추가하며 Azure 전체 또는 접두사 패턴은 허용하지 않는다. 기존 수동 설정이 있다면 제거하고 터널을 재시작한다. API 키·서명된 URL·실제 Notion 데이터를 Git에 기록하지 않는다.
 
 ## 빠른 실행 / 업데이트
 
@@ -116,57 +116,17 @@ unset JOB_SEARCH_FILE_HOSTS
 tunnel-client run --profile job-search
 ```
 
-다른 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 준비 상태를 확인한다. 앱의 도구 목록을 새로고침하고 별도 설치한 스킬도 최신 버전으로 갱신한다. ChatGPT에서 `diagnostics_version: 8`, `file_host_policy_version: 2`, `file_host_policy: chatgpt-default` 및 도구 14개 인식을 확인한다.
+다른 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 준비 상태를 확인한다. 앱의 도구 목록을 새로고침하고 별도 설치한 스킬도 최신 버전으로 갱신한다. ChatGPT에서 `diagnostics_version: 9`, `file_host_policy_version: 2`, `file_host_policy: chatgpt-default` 및 도구 17개 인식을 확인한다.
 
-## 로컬 HTML 직접 전달 (v8, 권장)
+## 매번 실행
 
-맥북에 이미 저장한 HTML은 ChatGPT에 다시 업로드할 필요가 없다. 터널 실행 후 별도 터미널에서 저장소 루트 기준으로 `.venv/bin/python job-serch/mcp_server/stage_inputs.py ~/Downloads/job-html/*.html` 실행(경로는 실제 파일 위치로 변경). 출력된 batch_id를 ChatGPT에 전달하고 job-search-mcp로 실행 요청한다. 새 도구 begin_local_pipeline은 등록된 batch ID만 받으며 임의 URL/파일 경로를 받지 않는다. 동일한 JOB_SEARCH_DATA를 사용해야 한다. 상세 정책 및 만료 정리는 [MCP 운영 가이드](job-serch/mcp_server/README.md)를 참고한다. 기존 첨부 경로는 허용 목록을 유지한다.
+최초 한 번 `mkdir -m 700 -p ~/Downloads/job-search-inputs`로 전용 폴더를 만든다. 다음부터 렌더링한 검색 결과 HTML을 이 폴더에 저장하고 ChatGPT에서 Job Search MCP와 채용공고 검색 스킬을 호출한다.
 
-## 전체 실행 흐름 (v5 이후 공통)
+> 전용 폴더의 채용공고 HTML을 분석하고 지원순위와 평가근거를 만들어 줘.
 
-1. Job Search MCP/스킬 호출과 현재 채팅의 HTML 첨부를 전체 실행 요청으로 해석한다. 상태 점검만 명시한 경우에만 health_check로 종료한다.
-2. Notion의 지원 목록·취업 기준·프로젝트 데이터베이스를 조회한다. 필터 없는 전체 view를 우선 사용하고 페이지네이션을 완료한다. 지원 회사 배열과 실제 조회 범위(지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N)를 전달한다.
-3. `begin_pipeline`으로 첨부 파일 업로드와 Build → Collect → Pack 실행을 요청한다. Run ID를 기록한다.
-4. `advance_pipeline`의 next_action에 따라 진행 상태를 조회하거나 검토 배치를 모두 읽는다.
-5. 모든 row_id의 실제 근거 기반 판정을 작성하여 `advance_pipeline`에 제출한다. 서버는 사전 검증을 실행하고 오류가 없을 때 Finalize를 요청한다. 오류가 있다면 근거를 대조하여 수정 후 재제출한다(스킬 지침상 최대 3회).
-6. `download_results`로 CSV 2개와 manifest의 전체 base64 페이지를 회수한다. 바이트 수·SHA-256·CSV 행 수를 확인한 뒤 실제 파일로 전달한다.
+스킬은 전용 폴더를 확인하고, 필요한 경우 연결된 Notion 세 자료를 조회한 뒤 `begin_inbox_pipeline`을 호출한다. Python이 파일 검증, 스냅샷, 파싱, 중복 제거, 상세 수집과 CSV 생성을 담당한다. ChatGPT는 실제 자료를 읽고 판정을 제출한다. 계속 진행 중이면 이후 동일 Run을 재개한다. 결과 CSV는 Mac 작업 폴더에 생성되며, 채팅 파일 첨부는 클라이언트가 정확한 원본 바이트를 복원해 파일로 제공할 수 있을 때 사용한다.
 
-예시 요청:
-
-> 첨부한 HTML을 Job Search MCP와 채용공고 검색 스킬로 처리해 줘. Notion 전체 조회, 공고별 실제 근거 평가, 최종 CSV 및 SHA-256 검증까지 진행해. 실패하면 실제 오류와 Run ID를 알려줘.
-
-## MCP 도구 13개
-
-| 도구 | 역할 |
-| --- | --- |
-| `begin_pipeline` | 업로드 + 실행 요청 통합 |
-| `advance_pipeline` | 상태 기반 실행·대기·복구·판정 제출·결과 목록 |
-| `list_runs` | 기존 Run ID 및 파일명·상태 조회 |
-| `health_check` | 환경·의존성·파일 호스트 설정 진단 |
-| `upload_inputs` | 첨부 HTML·지원 목록 저장 |
-| `start_pipeline` | 원본 하네스 실행 요청 |
-| `get_run_status` | 단계별 검증 상태 및 다음 행동 조회 |
-| `get_execution_log` | 제한된 페이지 단위 마스킹 로그 |
-| `resume_pipeline` | 검증된 Build/Collect 이후 실패한 Pack 복구 |
-| `get_review_batches` | 검토 배치 및 미판독 목록 조회 |
-| `validate_judgments` | 실제 출력 규칙에 따른 판정 사전 검증 |
-| `finalize_pipeline` | 판정 검증 후 CSV 생성 또는 실패한 Outputs 재시도 |
-| `download_results` | 검증된 결과 목록·바이트 페이지 반환 |
-
-기존 개별 도구는 유지하며 v5에서는 통합 도구를 우선 사용한다.
-
-## 상태 머신 및 실패 복구
-
-| 상태/조건 | 다음 행동 |
-| --- | --- |
-| uploaded / queued / running | `advance_pipeline` (호출당 대기 최대 10초) |
-| awaiting_judgments | 검토 배치 조회 후 판정 제출 |
-| failed + can_repair_pack | `advance_pipeline` 또는 `resume_pipeline` |
-| failed + can_retry_finalize | 판정 수정 후 동일 Run ID로 제출 |
-| complete / partial | 다운로드 및 검증 |
-| 복구 불가 failed | 실제 로그 확인 및 차단 원인 보고 |
-
-채팅이 끊겼다면 `list_runs`로 작업을 식별하고 같은 Run ID로 재개한다. Pack 복구는 Build/Collect 검증 및 입력·상위 산출물·비변경 스크립트 해시 일치를 요구한다. Finalize 복구는 Build/Collect/Pack 검증과 해시 일치를 요구한다. 실행 중 로컬 프로세스가 종료된 경우 자동 복구가 보장되지 않는다. 동일 데이터 디렉터리에 여러 서버 프로세스를 실행하지 않는다.
+v8 staged batch와 기존 ChatGPT 첨부도 사용할 수 있다. 설정, 전체 17개 도구 계약, 실패 시 처리 방법은 [MCP 운영 가이드](job-serch/mcp_server/README.md)를 참고한다.
 
 ## 데이터 저장 구조
 
@@ -181,6 +141,7 @@ tunnel-client run --profile job-search
 ├── judgments-<sha256>.json   # 이전 판정이 있을 때
 ├── execution.log
 └── work/
+    ├── input-report.json
     ├── 채용공고.csv
     ├── postings.jsonl
     ├── companies.jsonl

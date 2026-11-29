@@ -1,5 +1,5 @@
 # ChatGPT Job Search
 
-Standalone skills-only package. ZIP this directory (plugin.json at root). Original source snapshot is preserved under skills/job-search/source/job-serch. Requires connected Notion, Python execution and permitted network access. No automatic application submission. Run offline harness tests before release. ChatGPT runtime and scheduled execution require separate verification.
+Package this directory with `plugin.json` at its root. The skill uses the connected Job Search MCP v9 and authorized Notion. It also ships the canonical harness scripts for supported local execution clients. The source update and the MCP connection refresh are separate operations.
 
-When local network access is unavailable, use the repository's [remote runner guide](https://github.com/hos0ek71/my_skiils/blob/main/job-serch/harness/REMOTE.md). Remote execution requires successful probes, approved minimized input transport, workflow dispatch, and verified artifact retrieval. Repository updates do not automatically update an installed plugin.
+See the [Mac setup and recovery guide](../../job-serch/mcp_server/README.md) and [pipeline verification report](../../job-serch/PIPELINE-V9.md). The [remote runner guide](../../job-serch/harness/REMOTE.md) documents the older opt-in CI path for authorized, minimized inputs. Real HTML and Notion content stay out of the repository.
