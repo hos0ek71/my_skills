@@ -91,7 +91,7 @@ tunnel-client doctor --profile job-search
 tunnel-client run --profile job-search
 ```
 
-[ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 터널을 등록하고 도구 13개를 확인한다. 무해한 테스트 HTML로 파일 전송을 검증한다. v6부터 기본 ChatGPT 파일 호스트 정책을 사용하며 `JOB_SEARCH_FILE_HOSTS`는 검증된 정확한 호스트로 기본 정책을 대체할 때만 설정한다. v7은 실제 첨부 전달에서 관찰된 Azure 계정 한 개를 정확한 호스트로 추가하며 Azure 전체 또는 접두사 패턴은 허용하지 않는다. 기존 수동 설정이 있다면 제거하고 터널을 재시작한다. API 키·서명된 URL·실제 Notion 데이터를 Git에 기록하지 않는다.
+[ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 터널을 등록하고 도구 14개를 확인한다. 무해한 테스트 HTML로 파일 전송을 검증한다. v6부터 기본 ChatGPT 파일 호스트 정책을 사용하며 `JOB_SEARCH_FILE_HOSTS`는 검증된 정확한 호스트로 기본 정책을 대체할 때만 설정한다. v7은 실제 첨부 전달에서 관찰된 Azure 계정 한 개를 정확한 호스트로 추가하며 Azure 전체 또는 접두사 패턴은 허용하지 않는다. 기존 수동 설정이 있다면 제거하고 터널을 재시작한다. API 키·서명된 URL·실제 Notion 데이터를 Git에 기록하지 않는다.
 
 ## 빠른 실행 / 업데이트
 
@@ -116,9 +116,13 @@ unset JOB_SEARCH_FILE_HOSTS
 tunnel-client run --profile job-search
 ```
 
-다른 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 준비 상태를 확인한다. 앱의 도구 목록을 새로고침하고 별도 설치한 스킬도 최신 버전으로 갱신한다. ChatGPT에서 `diagnostics_version: 7`, `file_host_policy_version: 2`, `file_host_policy: chatgpt-default` 및 도구 13개 인식을 확인한다.
+다른 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 준비 상태를 확인한다. 앱의 도구 목록을 새로고침하고 별도 설치한 스킬도 최신 버전으로 갱신한다. ChatGPT에서 `diagnostics_version: 8`, `file_host_policy_version: 2`, `file_host_policy: chatgpt-default` 및 도구 14개 인식을 확인한다.
 
-## 전체 실행 흐름 (v5)
+## 로컬 HTML 직접 전달 (v8, 권장)
+
+맥북에 이미 저장한 HTML은 ChatGPT에 다시 업로드할 필요가 없다. 터널 실행 후 별도 터미널에서 저장소 루트 기준으로 `.venv/bin/python job-serch/mcp_server/stage_inputs.py ~/Downloads/job-html/*.html` 실행(경로는 실제 파일 위치로 변경). 출력된 batch_id를 ChatGPT에 전달하고 job-search-mcp로 실행 요청한다. 새 도구 begin_local_pipeline은 등록된 batch ID만 받으며 임의 URL/파일 경로를 받지 않는다. 동일한 JOB_SEARCH_DATA를 사용해야 한다. 상세 정책 및 만료 정리는 [MCP 운영 가이드](job-serch/mcp_server/README.md)를 참고한다. 기존 첨부 경로는 허용 목록을 유지한다.
+
+## 전체 실행 흐름 (v5 이후 공통)
 
 1. Job Search MCP/스킬 호출과 현재 채팅의 HTML 첨부를 전체 실행 요청으로 해석한다. 상태 점검만 명시한 경우에만 health_check로 종료한다.
 2. Notion의 지원 목록·취업 기준·프로젝트 데이터베이스를 조회한다. 필터 없는 전체 view를 우선 사용하고 페이지네이션을 완료한다. 지원 회사 배열과 실제 조회 범위(지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N)를 전달한다.

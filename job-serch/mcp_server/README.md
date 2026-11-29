@@ -1,4 +1,4 @@
-# Job Search MCP v7 — 운영 및 복구 가이드
+# Job Search MCP v8 — 운영 및 복구 가이드
 
 단일 사용자용 로컬 MCP 서버. ChatGPT의 Notion 조회 및 공고 판단과 Python 하네스의 실행·검증을 분리한다. 전체 아키텍처 및 최초 설치는 [루트 README](../../README.md)를 참조한다.
 
@@ -29,12 +29,27 @@ JOB_SEARCH_DATA="$HOME/.job-search-mcp" \
   .venv/bin/python job-serch/mcp_server/server.py --http
 ```
 
+## 권장: 맥북 로컬 파일 직접 등록 (v8)
+
+HTML을 이미 맥북에서 저장했다면 ChatGPT 클라우드에 다시 업로드하지 않아도 된다. 터널이 실행 중이어도 별도 터미널에서 저장소 루트 기준으로 실행한다.
+
+```zsh
+.venv/bin/python job-serch/mcp_server/stage_inputs.py ~/Downloads/job-html/*.html
+```
+
+위 폴더는 예시이므로 실제 저장한 HTML 경로로 바꾼다. 1–30개만 선택한다. 출력된 batch_id와 함께 ChatGPT에서 job-search-mcp에 실행을 요청한다. ChatGPT는 Notion을 조회하고 begin_local_pipeline(batch_id, applied, notion_scope)를 호출한다. 이후 기존 advance_pipeline과 검토·CSV 회수 절차는 동일하다. 로컬 등록 도구와 MCP는 동일한 JOB_SEARCH_DATA 경로를 사용해야 한다(기본 ~/.job-search-mcp). URL·원본 경로는 MCP 입력으로 받지 않는다.
+
+로컬 CLI만 실제 파일 경로를 받는다. 전용 private staged 디렉터리에 불변 스냅샷과 manifest를 원자적으로 등록하고, MCP는 엄격한 batch ID·소유자/권한·일반 파일·symlink 및 hardlink 차단·파일 크기·SHA256·24시간 TTL을 검사한다. 동일 batch와 동일 Notion 입력으로 재호출하면 기존 run을 재사용한다. 이미 시작한 run의 복구는 run_id로 수행한다. batch ID는 인증 토큰이 아니며 기존 단일 사용자 터널 인증이 전제다. 동일 OS 사용자 또는 탈취된 터널로부터의 보호는 별도 격리가 필요하다. 만료 데이터는 자동 삭제하지 않으므로 로컬에서 `stage_inputs.py --purge-expired`로 정리한다(기존 run은 별도 정리).
+
+직접 ChatGPT 첨부하는 기존 begin_pipeline 경로는 호환용이며 v7 허용 정책을 그대로 유지한다. 새로운 미확인 호스트가 거부될 때 자동 허용하거나 보안 검사를 생략하지 않고 로컬 등록 경로를 사용한다. 이는 첨부파일 다운로드만 제거하며 상세 공고 수집의 외부 네트워크 요청은 유지된다.
+
 ## 도구 및 상태 머신
 
-총 13개 도구. v5는 아래 통합 도구를 우선 사용하며 기존 10개 개별 도구도 유지한다.
+총 14개 도구. v5는 아래 통합 도구를 우선 사용하며 기존 10개 개별 도구도 유지한다.
 
 | 도구 | 입력 | 역할 |
 | --- | --- | --- |
+| begin_local_pipeline | batch_id, applied, notion_scope, wait_seconds(선택) | 로컬 등록 스냅샷 실행 |
 | begin_pipeline | files, applied, notion_scope, wait_seconds(선택) | 업로드 후 실행 요청 |
 | advance_pipeline | run_id, judgments(선택), wait_seconds(선택) | 상태 기반 재개/대기/검증/최종화 |
 | list_runs | 없음 | 저장된 Run ID, 파일명, 상태 조회 |
@@ -49,7 +64,7 @@ JOB_SEARCH_DATA="$HOME/.job-search-mcp" \
 | finalize_pipeline | run_id, judgments | 판정 검증 및 CSV 생성 |
 | download_results | run_id, name/offset(선택) | 결과 목록 또는 base64 페이지 |
 
-health_check는 diagnostics_version 7, file_host_policy_version 2, file_host_policy(chatgpt-default 또는 explicit-exact), explicit_file_host_count, default_observed_azure_host_count, upload_protocol file-object-v2, 의존성 및 누락 스크립트를 반환한다. network_verified는 실제 네트워크 검사 결과를 의미하지 않으며 현재 구현은 false를 반환한다. 도구 등록과 health 성공만으로 파이프라인 성공을 주장하지 않는다.
+health_check는 diagnostics_version 8, local_staging_supported, local_staging_protocol, file_host_policy_version 2, file_host_policy(chatgpt-default 또는 explicit-exact), explicit_file_host_count, default_observed_azure_host_count, upload_protocol file-object-v2, 의존성 및 누락 스크립트를 반환한다. network_verified는 실제 네트워크 검사 결과를 의미하지 않으며 현재 구현은 false를 반환한다. 도구 등록과 health 성공만으로 파이프라인 성공을 주장하지 않는다.
 
 ### 실행 계약
 
