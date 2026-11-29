@@ -1,8 +1,10 @@
 import hashlib
 import tempfile
 import unittest
+from unittest.mock import patch, MagicMock
+import socket
 from pathlib import Path
-from runner import Runner, download, UploadError
+from runner import Runner, download, UploadError, approved_file_host, PinnedHTTPSConnection
 
 class RunnerTest(unittest.TestCase):
     def setUp(self):
@@ -66,6 +68,67 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(err.exception.details, {"observed_host":"files.example.org"})
         self.assertNotIn("NEVER_EXPOSE", str(err.exception))
         self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+
+    def test_default_chatgpt_hosts_and_exact_override(self):
+        self.runner.hosts.clear()
+        for host in ("files.oaiusercontent.com", "sdmntpreastus3.oaiusercontent.com", "sdmntanotherregion2.oaiusercontent.com"):
+            self.files[0]["download_url"] = "https://" + host + "/x"
+            self.assertEqual(approved_file_host(self.files[0], set()), host)
+            self.assertEqual(self.runner.upload(self.files, ["test"], self.scope)["status"], "uploaded")
+        self.assertTrue(self.runner.health()["file_hosts_configured"])
+        self.assertEqual(self.runner.health()["file_host_policy"], "chatgpt-default")
+        with self.assertRaises(UploadError):
+            approved_file_host(self.files[0], {"files.example.org"})
+        for host in ("oaiusercontent.com", "evil.oaiusercontent.com", "sdmnt1.oaiusercontent.com.evil.org",
+                     "sdmnt1.oaiusercontent.com.", "x.sdmnt1.oaiusercontent.com", "x.web-sandbox.oaiusercontent.com"):
+            with self.assertRaises(UploadError):
+                approved_file_host({"download_url": "https://" + host + "/x"}, set())
+
+    def test_non_public_or_mixed_dns_rejected(self):
+        file = {"download_url": "https://files.oaiusercontent.com/x"}
+        good = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+        for bad in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "224.0.0.1", "100.64.0.1",
+                    "::1", "fc00::1", "::ffff:8.8.8.8", "64:ff9b::a00:1"):
+            family = socket.AF_INET6 if ":" in bad else socket.AF_INET
+            addr = (bad, 443, 0, 0) if family == socket.AF_INET6 else (bad, 443)
+            with patch("runner.socket.getaddrinfo", return_value=[good, (family, socket.SOCK_STREAM, 6, "", addr)]), \
+                    patch("runner.PinnedHTTPSConnection") as conn:
+                with self.assertRaises(UploadError) as err:
+                    download(file, set(), 100)
+                self.assertEqual(err.exception.code, "NON_PUBLIC_FILE_HOST")
+                conn.assert_not_called()
+
+    def test_connection_uses_checked_sockaddr_and_original_tls_name(self):
+        addr = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+        with patch("runner.socket.socket") as sock, patch("runner.socket.getaddrinfo") as dns, \
+                patch("runner.ssl.create_default_context") as tls:
+            conn = PinnedHTTPSConnection("files.oaiusercontent.com", [addr])
+            conn.connect()
+            sock.return_value.connect.assert_called_once_with(addr[4])
+            tls.return_value.wrap_socket.assert_called_once_with(sock.return_value, server_hostname="files.oaiusercontent.com")
+            dns.assert_not_called()
+
+    def test_download_status_limits_and_no_redirect(self):
+        file = {"download_url": "https://files.oaiusercontent.com/a?sig=secret"}
+        addr = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+        with patch("runner.socket.getaddrinfo", return_value=[addr]), patch("runner.PinnedHTTPSConnection") as cls:
+            conn = cls.return_value
+            response = conn.getresponse.return_value.__enter__.return_value
+            response.length = 0
+            response.status = 200
+            response.read.return_value = b"abc"
+            self.assertEqual(download(file, set(), 3), b"abc")
+            cls.assert_called_once_with("files.oaiusercontent.com", [addr])
+            conn.request.assert_called_once_with("GET", "/a?sig=secret", headers={"Accept-Encoding": "identity"})
+            response.read.assert_called_once_with(4)
+            for status, data, code in [(302, b"", "FILE_REDIRECT_BLOCKED"), (403, b"", "FILE_HTTP_ERROR"),
+                                      (200, b"abcd", "FILE_SIZE_LIMIT"), (200, b"", "FILE_SIZE_LIMIT")]:
+                response.status = status
+                response.read.return_value = data
+                with self.assertRaises(UploadError) as err:
+                    download(file, set(), 3)
+                self.assertEqual(err.exception.code, code)
+                self.assertNotIn("secret", str(err.exception))
 
     def test_bad_url_and_duplicate_error(self):
         self.files[0]["download_url"] = "https://user:secret@files.example.org/x"

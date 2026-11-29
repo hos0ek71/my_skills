@@ -1,5 +1,6 @@
 """Single-tenant job runner. No arbitrary commands or paths."""
 import hashlib
+import http.client
 import importlib
 import importlib.metadata
 import ipaddress
@@ -11,8 +12,7 @@ import socket
 import subprocess
 import sys
 import threading
-import urllib.request
-import urllib.error
+import ssl
 from urllib.parse import urlsplit
 import uuid
 from datetime import datetime, timezone
@@ -40,10 +40,13 @@ class UploadError(ValueError):
 
 def file_host(file):
     try:
-        url = urlsplit(file["download_url"])
+        raw = file["download_url"]
+        if not isinstance(raw, str) or any(ord(c) <= 32 or ord(c) == 127 for c in raw) or "\\" in raw:
+            raise ValueError()
+        url = urlsplit(raw)
         host = url.hostname
         if (url.scheme != "https" or not host or url.username is not None
-                or url.password is not None or url.port not in (None, 443)
+                or url.password is not None or url.port not in (None, 443) or url.fragment
                 or not re.fullmatch(r"[a-z0-9.-]{1,253}", host)):
             raise ValueError()
     except (KeyError, TypeError, ValueError):
@@ -64,29 +67,79 @@ def validate_files(files):
         ids.add(f["file_id"])
         file_host(f)
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        raise UploadError("FILE_REDIRECT_BLOCKED", "File download redirects are not permitted.")
+# Deliberately narrower than the general ChatGPT firewall allowlist:
+# https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps
+# "files" is documented; sdmnt is the observed attachment-host family.
+# Unknown families fail closed. Explicit exact hosts override these defaults.
+DEFAULT_FILE_HOST = re.compile(r"(?:files|sdmnt[a-z0-9]{1,58})\.oaiusercontent\.com")
+
+def approved_file_host(file, hosts):
+    host = file_host(file)
+    if not (host in hosts if hosts else DEFAULT_FILE_HOST.fullmatch(host)):
+        raise UploadError("FILE_HOST_NOT_APPROVED",
+                          "Unknown file host; verify the exact hostname before changing the operator policy.",
+                          observed_host=host)
+    return host
+
+def public_address(value):
+    ip = ipaddress.ip_address(value)
+    if not ip.is_global or ip.is_multicast or ip.is_reserved:
+        return False
+    if ip.version == 6:
+        # Exclude scoped, mapped, transition and well-known NAT64 addresses.
+        return (ip.scope_id is None and ip.ipv4_mapped is None
+                and ip.sixtofour is None and ip.teredo is None
+                and ip in ipaddress.ip_network("2000::/3"))
+    return True
+
+class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Connect to the checked sockaddr without resolving the hostname again."""
+    def __init__(self, host, addresses, timeout=30):
+        self.tls_context = ssl.create_default_context()
+        super().__init__(host, port=443, timeout=timeout, context=self.tls_context)
+        self.addresses = addresses
+
+    def connect(self):
+        for family, socktype, proto, _, sockaddr in self.addresses:
+            raw = socket.socket(family, socktype, proto)
+            try:
+                raw.settimeout(self.timeout)
+                raw.connect(sockaddr)
+                # Keep the original DNS name for certificate validation and SNI.
+                self.sock = self.tls_context.wrap_socket(raw, server_hostname=self.host)
+                return
+            except OSError:
+                raw.close()
+        raise OSError("Could not connect to a validated public address")
 
 def download(file, hosts, limit):
-    host = file_host(file)
-    if host not in hosts:
-        raise UploadError("FILE_HOST_NOT_APPROVED", "Operator must verify and explicitly allow the exact file host.", observed_host=host)
-    # Require an egress firewall as an additional DNS-rebinding defense.
+    host = approved_file_host(file, hosts)
     try:
         addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except OSError:
         raise UploadError("FILE_DNS_FAILED", "Approved host could not be resolved.") from None
-    if not addresses or any(not ipaddress.ip_address(x[4][0]).is_global for x in addresses):
+    if not addresses or any(not public_address(x[4][0]) for x in addresses):
         raise UploadError("NON_PUBLIC_FILE_HOST", "File host resolved to a non-public address.")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    # No environment proxies or automatic redirects; TLS verifies the DNS name.
+    # Egress filtering remains recommended as defense in depth.
+    url = urlsplit(file["download_url"])
+    target = (url.path or "/") + ("?" + url.query if url.query else "")
+    connection = PinnedHTTPSConnection(host, addresses)
     try:
-        with opener.open(file["download_url"], timeout=30) as response:
+        connection.request("GET", target, headers={"Accept-Encoding": "identity"})
+        with connection.getresponse() as response:
+            if 300 <= response.status < 400:
+                raise UploadError("FILE_REDIRECT_BLOCKED", "File download redirects are not permitted.")
+            if response.status != 200:
+                raise UploadError("FILE_HTTP_ERROR", "File download failed; a fresh attachment reference may be required.",
+                                  http_status=response.status)
             data = response.read(limit + 1)
-    except urllib.error.HTTPError as exc:
-        raise UploadError("FILE_HTTP_ERROR", "File download failed; a fresh attachment reference may be required.", http_status=exc.code) from None
-    except (OSError, urllib.error.URLError):
+            if response.length not in (None, 0) and len(data) <= limit:
+                raise UploadError("FILE_NETWORK_ERROR", "File response was incomplete.")
+    except (OSError, http.client.HTTPException, UnicodeError):
         raise UploadError("FILE_NETWORK_ERROR", "Approved file host could not be reached.") from None
+    finally:
+        connection.close()
     if len(data) > limit or not data:
         raise UploadError("FILE_SIZE_LIMIT", "File is empty or exceeds the size limit.")
     return data
@@ -129,9 +182,7 @@ class Runner:
                               "Use actual counts: 지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N. Applied count must match.") from None
         # Reject before creating a run; expose only the hostname, never the signed URL.
         for f in files:
-            host = file_host(f)
-            if host not in self.hosts:
-                raise UploadError("FILE_HOST_NOT_APPROVED", "Operator must verify and explicitly allow the exact file host.", observed_host=host)
+            approved_file_host(f, self.hosts)
         with self.lock:
             if len(list(self.root.glob("*/state.json"))) >= MAX_RUNS:
                 raise ValueError("Run quota reached; operator must purge expired runs")
@@ -180,9 +231,11 @@ class Runner:
                    "rank-companies/scripts/collect_postings.py", "rank-companies/scripts/pack_batches.py",
                    "rank-companies/scripts/build_outputs.py", "rank-companies/scripts/score.py")
         missing = [name for name in scripts if not (root / name).is_file()]
-        return {"harness_present": self.harness.is_file(), "file_hosts_configured": bool(self.hosts),
+        return {"harness_present": self.harness.is_file(), "file_hosts_configured": True,
+                "file_host_policy": "explicit-exact" if self.hosts else "chatgpt-default",
+                "explicit_file_host_count": len(self.hosts),
                 "network_verified": False, "deployment": "single-tenant prototype",
-                "upload_protocol": "file-object-v2", "diagnostics_version": 5,
+                "upload_protocol": "file-object-v2", "diagnostics_version": 6,
                 "python_version": sys.version.split()[0], "python_supported": sys.version_info >= (3, 10),
                 "dependencies": packages, "missing_scripts": missing,
                 "dependencies_ready": all(x["installed"] for x in packages.values())}

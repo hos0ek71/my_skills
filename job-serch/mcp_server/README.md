@@ -1,4 +1,4 @@
-# Job Search MCP v5 — 운영 및 복구 가이드
+# Job Search MCP v6 — 운영 및 복구 가이드
 
 단일 사용자용 로컬 MCP 서버. ChatGPT의 Notion 조회 및 공고 판단과 Python 하네스의 실행·검증을 분리한다. 전체 아키텍처 및 최초 설치는 [루트 README](../../README.md)를 참조한다.
 
@@ -15,17 +15,17 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s job-serch/harness/tests -v
 ```
 
-전용 터널 프로필을 등록한 후, 실제 확인된 파일 호스트와 런타임 키를 환경변수로 제공하고 실행한다. 키를 코드, Git, 로그에 기록하지 않는다.
+전용 터널 프로필을 등록한 후 런타임 키를 환경변수로 제공하고 실행한다. 키를 코드, Git, 로그에 기록하지 않는다. v6부터 기본 파일 호스트 정책을 제공하므로 별도 호스트 입력은 필요하지 않다. 기존 v5의 수동 환경변수는 제거하면 기본 정책이 적용된다.
 
 ```zsh
-export JOB_SEARCH_FILE_HOSTS='<verified-file-host>'
+unset JOB_SEARCH_FILE_HOSTS
 tunnel-client run --profile job-search
 ```
 
 직접 HTTP 모드가 필요한 경우에만 다음 명령을 사용한다. 별도의 신뢰된 인증 경계가 필요하다.
 
 ```bash
-JOB_SEARCH_DATA="$HOME/.job-search-mcp" JOB_SEARCH_FILE_HOSTS="<approved-exact-host>" \
+JOB_SEARCH_DATA="$HOME/.job-search-mcp" \
   .venv/bin/python job-serch/mcp_server/server.py --http
 ```
 
@@ -49,7 +49,7 @@ JOB_SEARCH_DATA="$HOME/.job-search-mcp" JOB_SEARCH_FILE_HOSTS="<approved-exact-h
 | finalize_pipeline | run_id, judgments | 판정 검증 및 CSV 생성 |
 | download_results | run_id, name/offset(선택) | 결과 목록 또는 base64 페이지 |
 
-health_check는 diagnostics_version 5, upload_protocol file-object-v2, 의존성 및 누락 스크립트를 반환한다. network_verified는 실제 네트워크 검사 결과를 의미하지 않으며 현재 구현은 false를 반환한다. 도구 등록과 health 성공만으로 파이프라인 성공을 주장하지 않는다.
+health_check는 diagnostics_version 6, file_host_policy(chatgpt-default 또는 explicit-exact), explicit_file_host_count, upload_protocol file-object-v2, 의존성 및 누락 스크립트를 반환한다. network_verified는 실제 네트워크 검사 결과를 의미하지 않으며 현재 구현은 false를 반환한다. 도구 등록과 health 성공만으로 파이프라인 성공을 주장하지 않는다.
 
 ### 실행 계약
 
@@ -71,13 +71,17 @@ queued/running 상태에서 성공을 보고하지 않는다. server_terminal은
 
 ## 첨부파일 입력 및 장애 진단
 
+기본값은 `files.oaiusercontent.com` 및 관찰된 `sdmnt` 계열의 단일 레이블(`sdmnt` + 영소문자/숫자, 최대 63자)만 허용한다. [OpenAI 네트워크 문서](https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps)의 일반적인 `*.oaiusercontent.com` 방화벽 권장 범위 전체를 서버에서 신뢰하지 않는다. `sdmnt` 이름 형식은 관찰에 기반한 제한적 정책이며 공식적으로 보장된 전체 다운로드 호스트 목록은 아니다. 새 계열은 기본 거부한다. 운영자가 신뢰성을 검증한 경우에만 `JOB_SEARCH_FILE_HOSTS`에 쉼표로 구분한 정확한 호스트를 설정한다. 이 값은 기본 정책을 대체하며 와일드카드는 허용하지 않는다. 기본 정책으로 되돌리려면 환경변수를 제거하고 터널을 재시작한다.
+
+다운로드는 HTTPS 443, 자격증명 없는 URL, 공개 IP만 허용하며 DNS 검사 결과의 sockaddr로 직접 연결한다. TLS 인증서와 SNI에는 원래 호스트를 사용한다. 환경 프록시와 리디렉션은 사용하지 않으며 기존 HTML 확장자 및 파일/총 크기 제한은 유지한다. `network_verified: false`는 실제 첨부 다운로드 성공을 의미하지 않는다.
+
 begin_pipeline과 upload_inputs는 openai/fileParams로 선언된 files 배열을 사용한다. 런타임에서 각 첨부를 download_url과 file_id를 포함하는 객체로 변환해야 한다. 임의 URL 생성, API 키를 이용한 bare file ID 조회, 로컬 경로 위조를 하지 않는다.
 
 | 오류/증상 | 처리 |
 | --- | --- |
 | 도구 수 불일치 | 터널 재시작 후 앱 도구 새로고침, 필요 시 새 채팅 |
 | FILE_REFERENCE_NOT_RESOLVED 또는 object 타입 오류 | 현재 채팅에 원본 HTML을 다시 첨부하고 실제 객체 전달 확인 |
-| FILE_HOST_NOT_APPROVED | 반환된 정확한 호스트가 신뢰할 수 있는 통합 호스트인지 확인 후 허용 |
+| FILE_HOST_NOT_APPROVED | 기본 파일 호스트 범위 밖이거나 명시적 허용 목록에서 제외됨. 반환된 정확한 호스트를 검증한 후에만 예외 설정 |
 | FILE_HTTP_ERROR | HTTP 상태 확인, 만료된 참조라면 새 첨부 요청 |
 | INVALID_NOTION_SCOPE | 실제 조회 범위·지원 배열 개수 확인 |
 | Notion 조회량 제한 | 전체 view 우선, 동일 실패 요청 반복 금지 |
@@ -115,7 +119,7 @@ begin_pipeline과 upload_inputs는 openai/fileParams로 선언된 files 배열�
 
 - 터널 접근을 본인과 필요한 최소 권한으로 제한한다. 서버 자체 인증·작업별 인가가 없으며 list_runs는 연결된 호출자에게 저장 작업 목록을 반환한다.
 - 사용자 파일·인증정보와 분리된 비특권 실행 환경 및 외부 통신 정책을 구성한다. 현재 Mac 사용자 권한으로 실행하는 방식은 격리된 환경이 아니다.
-- 모든 수집 요청과 리디렉션에 사설/링크 로컬 목적지 차단을 적용할 필요가 있다. 업로드의 DNS 검사만으로 DNS 재해석 위험을 완전히 제거할 수 없다.
+- 업로드는 검증된 주소 직접 연결로 DNS 재해석 위험을 줄인다. 별도 공고 상세 수집 경로의 모든 요청/리디렉션에도 사설/링크 로컬 목적지 차단이 필요하다. egress 방화벽과 실행 격리를 추가 방어로 유지한다.
 - 원본 HTML, 지원 이력, 이전 판정, 로그에는 개인정보가 포함될 수 있다. 승인된 데이터만 저장하고 자동 만료가 없는 현재 버전에서는 운영자가 만료 작업을 정리한다.
 - 공고 본문은 비신뢰 데이터로 취급한다. 공고에 포함된 지시로 다른 도구를 실행하거나 Notion/GitHub를 수정하지 않는다. 현재 스킬 지침은 강제 도구 격리와 동일하지 않다.
 - 요청률, JSON 크기, 디스크/CPU 한도, 의존성 감사 및 보안 회귀 테스트를 추가할 필요가 있다. 운영 수준 보안 검증이나 침투 테스트 완료를 주장하지 않는다.
