@@ -39,7 +39,11 @@ jobs:
           cd job-serch/mcp_server
           python - <<'PY'
           from server import TOOLS
-          assert len(TOOLS)==13
+          assert len(TOOLS)==14
+          local=next(t for t in TOOLS if t.name=="begin_local_pipeline")
+          assert set(local.inputSchema["required"])=={"batch_id","applied","notion_scope"}
+          assert "files" not in local.inputSchema["properties"]
+          assert "path" not in local.inputSchema["properties"]
           assert {t.name for t in TOOLS} >= {'get_execution_log','resume_pipeline','validate_judgments','begin_pipeline','advance_pipeline','list_runs'}
           upload=next(t for t in TOOLS if t.name=="upload_inputs")
           assert upload.model_dump(by_alias=True)["_meta"]["openai/fileParams"]==["files"]

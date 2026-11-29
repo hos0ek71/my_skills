@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import uuid
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
+from stage_inputs import load_staged, StageError
 
 HARNESS = Path(__file__).resolve().parents[1] / "harness/run.py"
 MAX_FILE = 12 * 1024 * 1024
@@ -180,8 +181,7 @@ class Runner:
             raise ValueError("Unknown run")
         return p
 
-    def upload(self, files, applied, scope):
-        validate_files(files)
+    def validate_scope(self, applied, scope):
         if not isinstance(applied, list) or not all(isinstance(n,str) and n.strip() for n in applied):
             raise UploadError("INVALID_APPLIED", "Applied names must be a list of nonempty company names.")
         # Reuse the original scope validator. Never fabricate Notion counts.
@@ -191,17 +191,13 @@ class Runner:
         except Exception:
             raise UploadError("INVALID_NOTION_SCOPE",
                               "Use actual counts: 지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N. Applied count must match.") from None
+    def upload(self, files, applied, scope):
+        validate_files(files)
+        self.validate_scope(applied, scope)
         # Reject before creating a run; expose only the hostname, never the signed URL.
         for f in files:
             approved_file_host(f, self.hosts)
-        with self.lock:
-            if len(list(self.root.glob("*/state.json"))) >= MAX_RUNS:
-                raise ValueError("Run quota reached; operator must purge expired runs")
-            p = self.root / uuid.uuid4().hex
-            p.mkdir(mode=0o700)
-            save(p / "state.json", {"status":"uploading"})
-        try:
-            records = []
+        def inputs():
             total = 0
             for i, f in enumerate(files, 1):
                 name = f.get("file_name") or f"page-{i}.html"
@@ -209,20 +205,58 @@ class Runner:
                     raise UploadError("INVALID_FILE_TYPE", "Only .html and .htm files accepted.")
                 data = self.fetch(f, self.hosts, min(MAX_FILE, MAX_TOTAL-total))
                 total += len(data)
-                if total > MAX_TOTAL or not data:
+                yield name, data
+        return self.store_inputs(inputs(), applied, scope)
+
+    def upload_staged(self, batch_id, applied, scope):
+        self.validate_scope(applied, scope)
+        if not isinstance(batch_id, str) or not re.fullmatch(r"[0-9a-f]{32}", batch_id):
+            raise UploadError("INVALID_STAGED_BATCH", "Expected a locally staged batch ID, not a path or URL.")
+        applied_digest = sha(json.dumps(applied, ensure_ascii=False).encode("utf-8"))
+        # Single-server lock prevents duplicate runs for the same local snapshot.
+        with self.lock:
+            for state_path in self.root.glob("*/state.json"):
+                state = self.state(state_path.parent)
+                if state.get("source_batch") != batch_id:
+                    continue
+                if state.get("scope") != scope or state.get("applied_sha256") != applied_digest:
+                    raise UploadError("STAGED_BATCH_ALREADY_USED", "This batch was used with different inputs; stage again.")
+                if state["status"] == "uploading" or not state.get("files"):
+                    raise UploadError("STAGED_IMPORT_INCOMPLETE", "A prior local import did not complete; stage again.", run_id=state_path.parent.name)
+                return {"run_id": state_path.parent.name, **state}
+            try:
+                inputs = load_staged(self.root, batch_id)
+            except (StageError, OSError) as exc:
+                raise UploadError("INVALID_STAGED_BATCH", "Local batch unavailable, expired or invalid; stage the originals again.") from None
+            return self.store_inputs(inputs, applied, scope, source_batch=batch_id)
+
+    def store_inputs(self, inputs, applied, scope, source_batch=None):
+        with self.lock:
+            if len(list(self.root.glob("*/state.json"))) >= MAX_RUNS:
+                raise ValueError("Run quota reached; operator must purge expired runs")
+            p = self.root / uuid.uuid4().hex
+            p.mkdir(mode=0o700)
+            source = {"source_batch":source_batch} if source_batch else {}
+            save(p / "state.json", {"status":"uploading", **source})
+        try:
+            records = []
+            total = 0
+            for i, (name, data) in enumerate(inputs, 1):
+                total += len(data)
+                if total > MAX_TOTAL or not 0 < len(data) <= MAX_FILE:
                     raise UploadError("FILE_SIZE_LIMIT", "Total upload limit exceeded.")
                 target = f"page-{i:03}.html"
                 (p / target).write_bytes(data)
                 records.append({"name":target,"original_name":Path(name).name,"bytes":len(data),"sha256":sha(data)})
             save(p / "applied.json", applied)
-            state = {"status":"uploaded","files":records,"scope":scope,"applied_sha256":sha((p/"applied.json").read_bytes())}
+            state = {"status":"uploaded","files":records,"scope":scope,"applied_sha256":sha((p/"applied.json").read_bytes()), **source}
             save(p / "state.json", state)
             return {"run_id":p.name, **state}
         except UploadError as exc:
-            save(p / "state.json", {"status":"failed","error":exc.code})
+            save(p / "state.json", {"status":"failed","error":exc.code, **source})
             raise UploadError(exc.code, str(exc), run_id=p.name, **exc.details) from None
         except Exception:
-            save(p / "state.json", {"status":"failed","error":"UPLOAD_FAILED"})
+            save(p / "state.json", {"status":"failed","error":"UPLOAD_FAILED", **source})
             raise UploadError("UPLOAD_FAILED", "Upload failed before execution; inspect operator logs.", run_id=p.name) from None
 
     def state(self, p):
@@ -248,7 +282,9 @@ class Runner:
                 "default_observed_azure_host_count": len(OBSERVED_AZURE_FILE_HOSTS),
                 "file_host_policy_version": 2,
                 "network_verified": False, "deployment": "single-tenant prototype",
-                "upload_protocol": "file-object-v2", "diagnostics_version": 7,
+                "upload_protocol": "file-object-v2", "diagnostics_version": 8,
+                "local_staging_protocol": "local-snapshot-v1",
+                "local_staging_supported": True,
                 "python_version": sys.version.split()[0], "python_supported": sys.version_info >= (3, 10),
                 "dependencies": packages, "missing_scripts": missing,
                 "dependencies_ready": all(x["installed"] for x in packages.values())}
@@ -374,6 +410,12 @@ class Runner:
             raise UploadError("INVALID_WAIT","wait_seconds must be 0–10")
         uploaded=self.upload(files,applied,scope)
         return self.advance(uploaded["run_id"],wait_seconds=wait_seconds)
+
+    def begin_local(self, batch_id, applied, scope, wait_seconds=8):
+        if type(wait_seconds) is not int or not 0 <= wait_seconds <= 10:
+            raise UploadError("INVALID_WAIT","wait_seconds must be 0–10")
+        uploaded = self.upload_staged(batch_id, applied, scope)
+        return self.advance(uploaded["run_id"], wait_seconds=wait_seconds)
 
     def list_runs(self):
         """Recover persisted IDs after a chat disconnect; no signed URLs or content."""

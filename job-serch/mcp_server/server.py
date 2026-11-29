@@ -28,6 +28,7 @@ def tool(name, description, props, required, read_only=False, meta=None):
         _meta=meta)
 
 TOOLS = [
+    tool("begin_local_pipeline","Run an operator-staged local HTML snapshot by batch ID. No URL or filesystem path accepted. Obtain the batch ID from the user after stage_inputs.py; continue with advance_pipeline.",{"batch_id":ID,"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["batch_id","applied","notion_scope"]),
     tool("begin_pipeline","Upload authorized attached HTML and immediately queue build/collect/pack. Continue with advance_pipeline until review or delivery.",{"files":{"type":"array","items":FILE,"minItems":1,"maxItems":30},"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["files","applied","notion_scope"],meta={"openai/fileParams":["files"]}),
     tool("advance_pipeline","Continue existing run by its state: start, bounded wait, pack repair, validate and finalize supplied judgments, or verified result metadata. Does not invent AI judgments or verify client delivery.",{"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}},"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["run_id"]),
     tool("list_runs","List persisted run IDs and filenames for explicit recovery; no posting content.",{},[],True),
@@ -54,6 +55,8 @@ async def list_tools():
     return TOOLS
 
 def call(name,a):
+    if name=="begin_local_pipeline":
+        return runner.begin_local(a["batch_id"],a["applied"],a["notion_scope"],a.get("wait_seconds",8))
     if name=="begin_pipeline":
         return runner.begin(a["files"],a["applied"],a["notion_scope"],a.get("wait_seconds",8))
     if name=="advance_pipeline":

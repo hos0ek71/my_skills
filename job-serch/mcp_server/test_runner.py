@@ -5,6 +5,7 @@ from unittest.mock import patch, MagicMock
 import socket
 from pathlib import Path
 from runner import Runner, download, UploadError, approved_file_host, PinnedHTTPSConnection
+from stage_inputs import stage_files, load_staged, StageError
 
 class RunnerTest(unittest.TestCase):
     def setUp(self):
@@ -17,6 +18,62 @@ class RunnerTest(unittest.TestCase):
     def tearDown(self):
         self.runner.pool.shutdown(wait=True)
         self.tmp.cleanup()
+
+    def make_stage(self):
+        original = Path(self.tmp.name) / "original.html"
+        original.write_bytes(self.data)
+        return stage_files(self.runner.root, [original])
+
+    def test_local_snapshot_no_network_and_idempotent(self):
+        batch = self.make_stage()
+        original = Path(self.tmp.name) / "original.html"
+        original.write_bytes(b"changed after staging")
+        with patch.object(self.runner, "fetch", side_effect=AssertionError("network forbidden")), patch("runner.socket.getaddrinfo") as dns, patch.object(self.runner.pool, "submit") as submit:
+            result = self.runner.begin_local(batch["batch_id"], ["test"], self.scope, 0)
+            self.assertEqual(result["status"], "queued")
+            again = self.runner.begin_local(batch["batch_id"], ["test"], self.scope, 0)
+            self.assertEqual(again["run_id"], result["run_id"])
+            submit.assert_called_once()
+            dns.assert_not_called()
+        p = self.runner.path(result["run_id"])
+        self.assertEqual((p / "page-001.html").read_bytes(), self.data)
+        self.assertEqual(self.runner.state(p)["files"][0]["sha256"], batch["files"][0]["sha256"])
+        with self.assertRaises(UploadError) as err:
+            self.runner.upload_staged(batch["batch_id"], ["other"], self.scope)
+        self.assertEqual(err.exception.code, "STAGED_BATCH_ALREADY_USED")
+
+    def test_local_stage_rejects_path_symlink_tampering_and_expiry(self):
+        import json
+        from stage_inputs import TTL
+        batch = self.make_stage()
+        p = self.runner.root / "staged" / batch["batch_id"]
+        with self.assertRaises(UploadError):
+            self.runner.upload_staged("/etc/passwd", ["test"], self.scope)
+        target = p / "page-001.html"
+        target.write_bytes(b"tampered")
+        with self.assertRaises(UploadError):
+            self.runner.upload_staged(batch["batch_id"], ["test"], self.scope)
+        target.unlink()
+        target.symlink_to(Path(self.tmp.name) / "original.html")
+        with self.assertRaises(UploadError):
+            self.runner.upload_staged(batch["batch_id"], ["test"], self.scope)
+        target.unlink()
+        target.write_bytes(self.data)
+        target.chmod(0o600)
+        m = json.loads((p / "manifest.json").read_text())
+        m["created_at"] -= TTL + 10
+        (p / "manifest.json").write_text(json.dumps(m))
+        with self.assertRaises(UploadError):
+            self.runner.upload_staged(batch["batch_id"], ["test"], self.scope)
+        self.assertEqual(self.runner.list_runs(), [])
+
+    def test_stage_rejects_invalid_source(self):
+        p = Path(self.tmp.name) / "link.html"
+        p.symlink_to("/etc/passwd")
+        with self.assertRaises((StageError, OSError)):
+            stage_files(self.runner.root, [p])
+        with self.assertRaises(StageError):
+            stage_files(self.runner.root, [Path(self.tmp.name) / "not.txt"])
 
     def test_exact_file_bytes_and_hash(self):
         result=self.runner.upload(self.files,["test"],self.scope)
@@ -92,7 +149,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(self.runner.upload(self.files, ["test"], self.scope)["status"], "uploaded")
         self.assertEqual(self.runner.health()["default_observed_azure_host_count"], 1)
         self.assertEqual(self.runner.health()["file_host_policy_version"], 2)
-        self.assertEqual(self.runner.health()["diagnostics_version"], 7)
+        self.assertEqual(self.runner.health()["diagnostics_version"], 8)
         with self.assertRaises(UploadError):
             approved_file_host(self.files[0], {"files.oaiusercontent.com"})
         self.assertEqual(approved_file_host(self.files[0], {host}), host)
