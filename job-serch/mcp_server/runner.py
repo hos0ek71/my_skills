@@ -73,9 +73,20 @@ def validate_files(files):
 # Unknown families fail closed. Explicit exact hosts override these defaults.
 DEFAULT_FILE_HOST = re.compile(r"(?:files|sdmnt[a-z0-9]{1,58})\.oaiusercontent\.com")
 
+# Azure account names are customer-controlled, not an OpenAI ownership proof.
+# https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-storage-account-name
+# Exact host observed in the authenticated ChatGPT attachment tool invocation
+# on 2026-11-29 (FILE_HOST_NOT_APPROVED); operator authorized this narrow policy
+# update. This is operational evidence, not independent ownership attestation.
+OBSERVED_AZURE_FILE_HOSTS = frozenset({
+    "oaisdmntpraustraliaeast.blob.core.windows.net",
+})
+
 def approved_file_host(file, hosts):
     host = file_host(file)
-    if not (host in hosts if hosts else DEFAULT_FILE_HOST.fullmatch(host)):
+    allowed = host in hosts if hosts else (\
+        host in OBSERVED_AZURE_FILE_HOSTS or DEFAULT_FILE_HOST.fullmatch(host) is not None)
+    if not allowed:
         raise UploadError("FILE_HOST_NOT_APPROVED",
                           "Unknown file host; verify the exact hostname before changing the operator policy.",
                           observed_host=host)
@@ -234,8 +245,10 @@ class Runner:
         return {"harness_present": self.harness.is_file(), "file_hosts_configured": True,
                 "file_host_policy": "explicit-exact" if self.hosts else "chatgpt-default",
                 "explicit_file_host_count": len(self.hosts),
+                "default_observed_azure_host_count": len(OBSERVED_AZURE_FILE_HOSTS),
+                "file_host_policy_version": 2,
                 "network_verified": False, "deployment": "single-tenant prototype",
-                "upload_protocol": "file-object-v2", "diagnostics_version": 6,
+                "upload_protocol": "file-object-v2", "diagnostics_version": 7,
                 "python_version": sys.version.split()[0], "python_supported": sys.version_info >= (3, 10),
                 "dependencies": packages, "missing_scripts": missing,
                 "dependencies_ready": all(x["installed"] for x in packages.values())}

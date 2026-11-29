@@ -1,4 +1,4 @@
-# Job Search MCP v6 — 운영 및 복구 가이드
+# Job Search MCP v7 — 운영 및 복구 가이드
 
 단일 사용자용 로컬 MCP 서버. ChatGPT의 Notion 조회 및 공고 판단과 Python 하네스의 실행·검증을 분리한다. 전체 아키텍처 및 최초 설치는 [루트 README](../../README.md)를 참조한다.
 
@@ -49,7 +49,7 @@ JOB_SEARCH_DATA="$HOME/.job-search-mcp" \
 | finalize_pipeline | run_id, judgments | 판정 검증 및 CSV 생성 |
 | download_results | run_id, name/offset(선택) | 결과 목록 또는 base64 페이지 |
 
-health_check는 diagnostics_version 6, file_host_policy(chatgpt-default 또는 explicit-exact), explicit_file_host_count, upload_protocol file-object-v2, 의존성 및 누락 스크립트를 반환한다. network_verified는 실제 네트워크 검사 결과를 의미하지 않으며 현재 구현은 false를 반환한다. 도구 등록과 health 성공만으로 파이프라인 성공을 주장하지 않는다.
+health_check는 diagnostics_version 7, file_host_policy_version 2, file_host_policy(chatgpt-default 또는 explicit-exact), explicit_file_host_count, default_observed_azure_host_count, upload_protocol file-object-v2, 의존성 및 누락 스크립트를 반환한다. network_verified는 실제 네트워크 검사 결과를 의미하지 않으며 현재 구현은 false를 반환한다. 도구 등록과 health 성공만으로 파이프라인 성공을 주장하지 않는다.
 
 ### 실행 계약
 
@@ -71,7 +71,9 @@ queued/running 상태에서 성공을 보고하지 않는다. server_terminal은
 
 ## 첨부파일 입력 및 장애 진단
 
-기본값은 `files.oaiusercontent.com` 및 관찰된 `sdmnt` 계열의 단일 레이블(`sdmnt` + 영소문자/숫자, 최대 63자)만 허용한다. [OpenAI 네트워크 문서](https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps)의 일반적인 `*.oaiusercontent.com` 방화벽 권장 범위 전체를 서버에서 신뢰하지 않는다. `sdmnt` 이름 형식은 관찰에 기반한 제한적 정책이며 공식적으로 보장된 전체 다운로드 호스트 목록은 아니다. 새 계열은 기본 거부한다. 운영자가 신뢰성을 검증한 경우에만 `JOB_SEARCH_FILE_HOSTS`에 쉼표로 구분한 정확한 호스트를 설정한다. 이 값은 기본 정책을 대체하며 와일드카드는 허용하지 않는다. 기본 정책으로 되돌리려면 환경변수를 제거하고 터널을 재시작한다.
+기본값은 `files.oaiusercontent.com` 및 관찰된 `sdmnt` 계열의 단일 레이블(`sdmnt` + 영소문자/숫자, 최대 63자)만 허용한다. [OpenAI 네트워크 문서](https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps)의 일반적인 `*.oaiusercontent.com` 방화벽 권장 범위 전체를 서버에서 신뢰하지 않는다. `sdmnt` 이름 형식은 관찰에 기반한 제한적 정책이며 공식적으로 보장된 전체 다운로드 호스트 목록은 아니다. 
+
+v7은 2026-11-29 실제 ChatGPT `openai/fileParams` 첨부 전달에서 `FILE_HOST_NOT_APPROVED`로 관찰된 `oaisdmntpraustraliaeast.blob.core.windows.net` 한 개를 운영자 승인으로 기본 목록에 추가했다. [OpenAI 파일 참조 문서](https://developers.openai.com/plugins/reference)는 임시 다운로드 URL을 설명하지만 Azure 저장소 소유자나 전체 계정 이름 목록을 보장하지 않는다. [Microsoft 계정 이름 문서](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-storage-account-name)에 따르면 Azure 계정 이름은 고객이 지정하며 전역 고유하다. `oai`/`oaisdmnt` 접두사, DNS/TLS 검증 성공만으로 OpenAI의 소유권을 입증할 수 없다. 관찰 기록은 통합 동작 근거이지 독립적인 소유권 인증이나 다운로드 성공 기록이 아니다. Azure 와일드카드·접두사 패턴 허용 및 오류로부터 자동 등록은 금지한다. 계정 변경·재사용 가능성도 있으므로 추후 공식 정보나 운영 증거가 바뀌면 정확한 항목을 재검토한다. 새 계열은 기본 거부한다. 운영자가 신뢰성을 검증한 경우에만 `JOB_SEARCH_FILE_HOSTS`에 쉼표로 구분한 정확한 호스트를 설정한다. 이 값은 기본 정책을 대체하며 와일드카드는 허용하지 않는다. 기본 정책으로 되돌리려면 환경변수를 제거하고 터널을 재시작한다.
 
 다운로드는 HTTPS 443, 자격증명 없는 URL, 공개 IP만 허용하며 DNS 검사 결과의 sockaddr로 직접 연결한다. TLS 인증서와 SNI에는 원래 호스트를 사용한다. 환경 프록시와 리디렉션은 사용하지 않으며 기존 HTML 확장자 및 파일/총 크기 제한은 유지한다. `network_verified: false`는 실제 첨부 다운로드 성공을 의미하지 않는다.
 
@@ -81,7 +83,7 @@ begin_pipeline과 upload_inputs는 openai/fileParams로 선언된 files 배열�
 | --- | --- |
 | 도구 수 불일치 | 터널 재시작 후 앱 도구 새로고침, 필요 시 새 채팅 |
 | FILE_REFERENCE_NOT_RESOLVED 또는 object 타입 오류 | 현재 채팅에 원본 HTML을 다시 첨부하고 실제 객체 전달 확인 |
-| FILE_HOST_NOT_APPROVED | 기본 파일 호스트 범위 밖이거나 명시적 허용 목록에서 제외됨. 반환된 정확한 호스트를 검증한 후에만 예외 설정 |
+| FILE_HOST_NOT_APPROVED | 기본 파일 호스트 범위 밖이거나 명시적 허용 목록에서 제외됨. 실제 승인된 첨부 전달의 관찰 기록과 공식 근거를 검토하고 운영자 승인 후 정확한 호스트만 예외 설정. Azure 전체 또는 접두사 와일드카드 금지. 서명 URL을 로그나 Git에 기록하지 않음 |
 | FILE_HTTP_ERROR | HTTP 상태 확인, 만료된 참조라면 새 첨부 요청 |
 | INVALID_NOTION_SCOPE | 실제 조회 범위·지원 배열 개수 확인 |
 | Notion 조회량 제한 | 전체 view 우선, 동일 실패 요청 반복 금지 |
