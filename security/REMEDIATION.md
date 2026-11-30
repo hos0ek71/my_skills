@@ -18,7 +18,7 @@ Python 3.12 가상환경에서 `security/requirements.txt`와 두 서비스와 �
 ./scripts/security-check.sh --help
 ```
 
-`PASS`는 실행한 검사의 통과, `FAIL`은 탐지 또는 실행 이상, `SKIPPED`는 모드에 따라 생략, `UNAVAILABLE`은 도구 또는 완전한 이력 범위의 부재를 뜻한다. 종료 코드 0, 1, 2는 각각 선택한 검사 통과, 실패, 검사 불가를 뜻한다. 로컬 전체 이력 검사 전에 원격 브랜치, 태그, PR head를 가져오고 shallow 상태를 확인한다. TruffleHog는 별도 bare 사본의 참조를 검사하며 Gitleaks는 로컬 reflog도 검사한다. 스캔 결과 원문을 CI에 업로드하지 않는다.
+`PASS`는 실행한 검사의 통과, `FAIL`은 탐지 또는 실행 이상, `SKIPPED`는 모드에 따라 생략, `UNAVAILABLE`은 도구 또는 완전한 이력 범위의 부재를 뜻한다. `FALSE POSITIVE`는 검토한 합성 입력을 표시하며 검사 종료 코드는 유지한다. 종료 코드 0, 1, 2는 각각 선택한 검사 통과, 실패, 검사 불가를 뜻한다. 로컬 전체 이력 검사 전에 원격 브랜치, 태그, PR head를 가져오고 shallow 상태를 확인한다. TruffleHog는 별도 bare 사본의 참조를 검사하며 Gitleaks는 로컬 reflog도 검사한다. 스캔 결과 원문을 CI에 업로드하지 않는다.
 
 GitHub 필수 체크 후보는 `Security checks`, `Workout with isolated PostgreSQL` 및 기존 기능 테스트다. PR과 Push에서 운영 Secret을 참조하지 않는다. 오탐 정리는 검사 도구·규칙·파일·근거·승인자·만료일과 함께 추적한다. 범용 규칙을 끄는 예외는 두지 않는다.
 

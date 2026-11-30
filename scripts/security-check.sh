@@ -37,6 +37,9 @@ tool() {
         printf '  PASS %s\n' "$label"
     else
         printf '  FAIL %s (exit %s, output withheld)\n' "$label" "$code"
+        if [[ $label == TruffleHog* && $code == 183 ]]; then
+            python security/truffle_review.py "$scratch/tool.log" 2>/dev/null || true
+        fi
         failed=1
     fi
 }
