@@ -69,6 +69,7 @@ def tool(name, description, props, required, read_only=False, meta=None):
         _meta=meta)
 
 TOOLS = [
+    tool("open_job_search", "Open the one-click Job Search launcher when the user invokes the app without a specific task. Do not start analysis before the user presses Start. No path or arguments.", {}, [], True, meta={"ui":{"resourceUri":"ui://job-search/launcher.html"}}),
     tool("inspect_input_folder", "Inspect the dedicated Mac HTML inbox. Full snapshot by default; use incremental only on explicit request. Takes no path.", {"mode": INBOX_MODE}, [], True),
     tool("begin_inbox_pipeline", "Snapshot all current HTML by default and start the verified pipeline using actual Notion counts. Incremental selects files without a completed run. No path, URL, or Batch ID.", {"applied":{"type":"array","items":STR},"notion_scope":STR,"mode": INBOX_MODE, "prepare_only": BOOL, "notion_revision": NOTION_REVISION, "wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["applied","notion_scope"]),
     tool("replay_pipeline", "Create or resume a linked run after a failure using the preserved verified HTML. Optionally provide fresh Notion names and counts together.", {"run_id":ID,"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["run_id"]),
@@ -106,6 +107,7 @@ TOOLS = [
          {"run_id":ID,"name":STR,"offset":INT},["run_id"],True),
 ]
 
+LAUNCHER_URI = "ui://job-search/launcher.html"
 DASHBOARD_URI = "ui://job-search/review.html"
 DASHBOARD_MIME = "text/html;profile=mcp-app"
 INPUT_VALIDATORS = {t.name: Draft202012Validator(t.inputSchema) for t in TOOLS if t.name != "submit_review_batch"}
@@ -119,14 +121,17 @@ INPUT_VALIDATORS["submit_review_batch"] = Draft202012Validator({
 
 @server.list_resources()
 async def list_resources():
-    return [types.Resource(uri=DASHBOARD_URI, name="채용공고 평가 진행률", mimeType=DASHBOARD_MIME)]
+    return [types.Resource(uri=LAUNCHER_URI, name="채용공고 분석 시작", mimeType=DASHBOARD_MIME),
+            types.Resource(uri=DASHBOARD_URI, name="채용공고 평가 진행률", mimeType=DASHBOARD_MIME)]
 
 
 @server.read_resource()
 async def read_resource(uri):
-    if str(uri) != DASHBOARD_URI:
-        raise ValueError("Unknown dashboard resource")
-    return [ReadResourceContents(content=Path(__file__).with_name("review_dashboard.html").read_text(encoding="utf-8"),
+    resources = {DASHBOARD_URI: "review_dashboard.html", LAUNCHER_URI: "launcher.html"}
+    filename = resources.get(str(uri))
+    if filename is None:
+        raise ValueError("Unknown UI resource")
+    return [ReadResourceContents(content=Path(__file__).with_name(filename).read_text(encoding="utf-8"),
                                  mime_type=DASHBOARD_MIME, meta={"ui":{"csp":{"connectDomains":[],"resourceDomains":[]}}})]
 
 
@@ -135,6 +140,8 @@ async def list_tools():
     return TOOLS
 
 def call(name,a):
+    if name == "open_job_search":
+        return {"state":"ready", "mode":"full", "message":"시작 버튼을 누르면 전용 폴더 전체 분석을 요청합니다. 아직 Run을 생성하지 않았습니다."}
     if name == "inspect_input_folder":
         return runner.inbox_status(mode=a.get("mode", "full"))
     if name == "begin_inbox_pipeline":
@@ -213,7 +220,7 @@ async def call_tool(name,arguments):
             raise ReviewError("INVALID_ARGUMENTS", "Check the tool input schema.")
         result = await asyncio.to_thread(call,name,args)
         return types.CallToolResult(content=[types.TextContent(type="text",text=json.dumps(result,ensure_ascii=False))],
-                                    structuredContent=result if name == "get_review_progress" else None)
+                                    structuredContent=result if name in {"get_review_progress", "open_job_search"} else None)
     except (UploadError, ReviewError) as exc:
         return types.CallToolResult(isError=True,content=[types.TextContent(type="text",text=json.dumps({"error":exc.code,"message":str(exc),**exc.details},ensure_ascii=False))])
     except ValueError as exc:
