@@ -148,7 +148,7 @@ fi
 
 printf '%s\n' '[5/7] GitHub Actions 검사'
 if [[ $mode == --history ]]; then skip 'zizmor'; else
-    tool 'zizmor offline' zizmor --offline .github/workflows
+    tool 'zizmor medium/high' zizmor --offline --persona pedantic --min-severity medium .github/workflows
 fi
 
 printf '%s\n' '[6/7] MCP 보안 검사'

@@ -22,7 +22,11 @@ def test_mobile_view_and_recovery(preview):
                 return {'structuredContent':fn(**req.get('arguments',{}))}
             except Exception as e: return {'isError':True,'content':[{'text':str(e)}]}
         page.expose_binding('testTool',bridge)
-        html=(ROOT/'frontend/widget.html').read_text().replace('<script type="module">','<script>window.fetch=async (url,options)=>({json:async()=>await window.testTool(JSON.parse(options.body))});</script><script type="module">')
+        html=(ROOT/'frontend/widget.html').read_text().replace(
+            '<script type="module">',
+            '<script>window.fetch=async (url,options)=>({ok:true,status:200,'
+            'json:async()=>await window.testTool(JSON.parse(options.body))});</script><script type="module">',
+        )
         page.set_content(html);page.get_by_role('button',name='가슴 · PUSH A').click()
         page.wait_for_selector('#exercises input')
         assert page.locator('#exercises input:not([type=checkbox])').count()==28

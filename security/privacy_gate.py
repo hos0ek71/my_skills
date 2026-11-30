@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
 MAX_BLOB = 16 * 1024 * 1024
-PRIVATE_EXTENSIONS = {'.docx', '.docm', '.pdf', '.xlsx', '.xlsm', '.db', '.sqlite', '.sqlite3',
+PRIVATE_EXTENSIONS = {'.docx', '.docm', '.pdf', '.xlsx', '.xlsm', '.csv', '.db', '.sqlite', '.sqlite3',
                       '.pem', '.key', '.p12', '.pfx'}
 RULES = {
     'personal-path': rb'/Users/[a-zA-Z0-9_][a-zA-Z0-9_.-]*/',
@@ -20,6 +20,7 @@ RULES = {
 def inspect(name, data, depth=0):
     path = PurePosixPath(name.casefold())
     if (path.suffix in PRIVATE_EXTENSIONS or '.security-local' in path.parts
+            or any(part in {'job-search-input', 'job-search-inputs', '.job-search-mcp'} for part in path.parts)
             or path.name in {'id_rsa', 'id_ed25519', 'local.json', 'credentials.json'}
             or path.name.endswith('.local.json')
             or (path.name.startswith('.env') and path.name != '.env.example')):

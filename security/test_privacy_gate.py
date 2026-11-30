@@ -9,6 +9,8 @@ class PrivacyGateTest(unittest.TestCase):
     def test_rejects_personal_files_and_config_literals(self):
         self.assertEqual(inspect('private/record.xlsx', b''), {'private-file'})
         self.assertEqual(inspect('config/local.json', b'{}'), {'private-file'})
+        self.assertEqual(inspect('job-search-input/html/saved.html', b''), {'private-file'})
+        self.assertEqual(inspect('exported.csv', b''), {'private-file'})
         self.assertEqual(inspect('notes.md', b'/Users/' + b'fictional/notes'), {'personal-path'})
         identifier = b'collection://' + b'10000000-0000-4000-8000-000000000001'
         self.assertEqual(inspect('notes.md', identifier), {'notion-reference'})
