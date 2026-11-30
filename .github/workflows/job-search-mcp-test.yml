@@ -31,9 +31,20 @@ jobs:
       - run: python -m pip install -r job-serch/mcp_server/requirements.txt
       - run: python -m unittest discover -s job-serch/mcp_server -v
       - run: python -m unittest discover -s job-serch/harness/tests -v
+      - name: Check offline collector and CSV benchmark fixture
+        run: |
+          python job-serch/benchmarks/collector.py --rows 10 | tail -1 > "$RUNNER_TEMP/collector-bench.json"
+          python - "$RUNNER_TEMP/collector-bench.json" <<'PYCODE'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              sample = json.load(handle)
+          assert sample["http"] == 12 and sample["homepages"] == 0
+          assert sample["rows_omitted"] == 0 and len(sample["csv_sha256"]) == 2
+          assert sample["storage"]["checkpoint_rows"] == 10
+          PYCODE
       - name: Verify packaged execution scripts match canonical source
         run: |
-          for script in harness/run.py html-job-list-to-csv/scripts/extract.py new-job-list-csv/scripts/build.py rank-companies/scripts/{build_outputs,collect_postings,pack_batches,safe_http,score}.py; do
+          for script in harness/run.py html-job-list-to-csv/scripts/extract.py new-job-list-csv/scripts/build.py rank-companies/scripts/{build_outputs,collect_postings,pack_batches,safe_http,score,collection_profile,collection_store}.py; do
             cmp "job-serch/$script" "plugins/chatgpt-job-search/skills/job-search/source/job-serch/$script"
           done
       - name: Verify MCP tool descriptors

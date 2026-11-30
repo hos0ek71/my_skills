@@ -483,11 +483,18 @@ class Runner:
             if collect_step.get("started") and type(m.get("listing_rows")) is int:
                 state["progress"] = collect_progress(p / "work", m["listing_rows"], collect_step,
                     running=(state["process_running"] and collect_step.get("status") == "running"))
+                state["progress"].update(m.get("listing_counts") or {})
             labels = ("build","collect","pack","outputs")
             state["harness"]["steps"] = {k:{"status":steps.get(k,{}).get("status","pending"),
                 **{x:steps[k][x] for x in ("started","finished","exit_code") if x in steps.get(k,{})},
                 **({"error":self.safe_diagnostic(steps[k]["error"])} if "error" in steps.get(k,{}) else {})}
                 for k in labels}
+            for key, step in state["harness"]["steps"].items():
+                if step.get("started"):
+                    start_time = datetime.fromisoformat(step["started"].replace("Z", "+00:00"))
+                    end_time = (datetime.fromisoformat(step["finished"].replace("Z", "+00:00"))
+                                if step.get("finished") else datetime.now(timezone.utc))
+                    step["elapsed_seconds"] = max(0, round((end_time - start_time).total_seconds()))
             state["harness"]["verified_steps"] = sum(steps.get(k,{}).get("status")=="verified" for k in labels)
             state["harness"]["total_steps"] = len(labels)
             state["harness"]["failed_step"] = next((k for k in labels if steps.get(k,{}).get("status")=="failed"),None)
