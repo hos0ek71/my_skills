@@ -46,4 +46,5 @@ test('launcher requires one genuine click and keeps the negotiated host channel'
   const messages = app.sent.filter(x => x.message.method === 'ui/message');
   assert.equal(messages.length, 1);
   assert.equal(messages[0].target, host);
+  assert.match(messages[0].message.params.content[0].text, /get_notion_sources\(\{\}\)/);
 });

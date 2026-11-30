@@ -1,11 +1,11 @@
 # Codex에서 Notion 기준 조회
 
-Codex의 연결된 Notion 도구에서 다음 데이터 소스를 조회한다. 제목의 `Claude`는 기존 자료 이름이다.
+연결된 Job Search MCP의 `get_notion_sources({})`를 호출한다. 반환된 UUID에 `collection://`를 붙여 연결된 Notion 도구에서 조회한다. 독립 실행형 로컬 하네스는 운영자가 승인된 자료를 내보내 입력한다. 제목의 `Claude`는 기존 자료 이름이다.
 
 | 자료 | 데이터 소스 |
 |---|---|
-| Claude 공통 사용자 컨텍스트 | `config.notion_sources.criteria` |
-| 프로젝트·경험 증빙 | `config.notion_sources.projects` |
+| Claude 공통 사용자 컨텍스트 | `sources.criteria` |
+| 프로젝트·경험 증빙 | `sources.projects` |
 
 1. Notion `fetch`로 각 데이터 소스와 스키마를 확인한다. 상위 데이터베이스 fetch 결과의 저장된 view URL과 필터를 확인하고 전체 행을 포함하는 view의 `query_data_sources` mode=view를 우선 사용한다. 적절한 view가 없을 때만 rows 모드를 사용한다. usage_limit_reached 후 동일 조회를 반복하지 않고 조회 범위 누락을 보고한다. 페이지네이션이 제공되면 끝까지 읽고, 응답이 잘리면 조회 범위를 나누거나 해당 행 페이지를 `fetch`로 읽는다.
 2. 사용자 컨텍스트 전체 행을 조회한다. 평가 기준 범위에는 취업 기준, 희망 근무환경, 기본 프로필, 학력·교육, 확인 필요 영역의 행을 포함한다. 통근 기준이 해당 행에 있으면 출처를 남긴다. 프로젝트 DB에서는 요건 대조에 쓸 전체 행을 확인한다.
