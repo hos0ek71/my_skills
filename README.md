@@ -29,7 +29,7 @@ flowchart TD
     N["Notion: 지원 이력 / 취업 기준 / 프로젝트"] -->|"전체 view 우선 조회"| C
     C <-->|"MCP 호출 / 응답"| T["OpenAI Secure MCP Tunnel"]
     subgraph Local["MacBook: 로컬 실행 환경"]
-        TC["tunnel-client"] <-->|stdio| S["MCP server.py: 22개 도구"]
+        TC["tunnel-client"] <-->|stdio| S["MCP server.py: 23개 도구"]
         S --> R["runner.py: 상태 머신 / 단일 작업 큐"]
         R --> H["Python harness/run.py"]
         H --> B["Build: HTML 추출 / 지원 이력 제외"]
@@ -67,56 +67,48 @@ ChatGPT가 Notion 조회와 공고별 판단을 담당하며, MCP 서버는 정�
 
 ## 최초 설치 (macOS)
 
-Python 3.10 이상, Git, 저장소 읽기 권한, 공식 [tunnel-client](https://github.com/openai/tunnel-client), 커스텀 MCP 등록 및 Notion 연결이 가능한 ChatGPT 환경이 필요하다. 터널 클라이언트는 OS/CPU에 맞는 공식 배포 파일의 체크섬을 확인한 후 설치한다.
+Python 3.10 이상, Git, 공식 [tunnel-client](https://github.com/openai/tunnel-client), 커스텀 MCP 등록 및 Notion 연결이 가능한 ChatGPT 환경이 필요하다. 터널 클라이언트는 OS·CPU에 맞는 공식 배포 파일을 사용한다.
 
 ```bash
 git clone --no-recurse-submodules https://github.com/hos0ek71/my_skiils.git ~/job-search-mcp
 cd ~/job-search-mcp
-python3 -m venv .venv
-.venv/bin/python -m pip install -r job-serch/mcp_server/requirements.txt
-.venv/bin/python -m unittest discover -s job-serch/mcp_server -v
-.venv/bin/python -m unittest discover -s job-serch/harness/tests -v
 ```
 
-[터널 관리](https://platform.openai.com/settings/organization/tunnels)에서 전용 터널을 생성하고 [Runtime API Key 관리](https://platform.openai.com/settings/organization/api-keys)에서 필요한 최소 권한의 키를 준비한다. 실제 계정 접근 정책을 확인한다.
+이미 `job-search` 프로필이 있으면 아래 프로필 생성 단계를 건너뛴다. 새 터널은 [터널 관리](https://platform.openai.com/settings/organization/tunnels)에서 생성하고 [Runtime API Key 관리](https://platform.openai.com/settings/organization/api-keys)에서 해당 터널을 사용할 수 있는 키를 준비한다. 프로필의 main 채널은 이 체크아웃의 `.venv/bin/python`과 `job-serch/mcp_server/server.py`를 사용한다. [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 
-```zsh
+```bash
+python3 -m venv .venv
 tunnel-client init --sample sample_mcp_stdio_local --profile job-search \
   --tunnel-id '<your-tunnel-id>' \
-  --mcp-command "$HOME/job-search-mcp/.venv/bin/python $HOME/job-search-mcp/job-serch/mcp_server/server.py"
-read -rs 'CONTROL_PLANE_API_KEY?Runtime API Key: '
-export CONTROL_PLANE_API_KEY
-echo
-tunnel-client doctor --profile job-search
-tunnel-client run --profile job-search
+  --mcp-command "$PWD/.venv/bin/python $PWD/job-serch/mcp_server/server.py"
 ```
 
-[ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 터널을 등록하고 도구 22개를 확인한다. 무해한 테스트 HTML로 파일 전송을 검증한다. v6부터 기본 ChatGPT 파일 호스트 정책을 사용하며 `JOB_SEARCH_FILE_HOSTS`는 검증된 정확한 호스트로 기본 정책을 대체할 때만 설정한다. v7은 실제 첨부 전달에서 관찰된 Azure 계정 한 개를 정확한 호스트로 추가하며 Azure 전체 또는 접두사 패턴은 허용하지 않는다. 기존 수동 설정이 있다면 제거하고 터널을 재시작한다. API 키·서명된 URL·실제 Notion 데이터를 Git에 기록하지 않는다.
+## 터널 시작과 업데이트
 
-## 빠른 실행 / 업데이트
-
-실행 중인 작업이 없는지 확인한 후 기존 터널을 Ctrl+C로 종료한다. 체크아웃이 다른 브랜치라면 아래 fast-forward 업데이트는 실패할 수 있다. 강제 초기화하지 말고 로컬 변경과 브랜치를 먼저 확인한다.
-
-```zsh
+```bash
 cd ~/job-search-mcp
-git fetch origin main
-git merge --ff-only origin/main
-# 업데이트 후 테스트 (둘 다 통과한 경우에만 재시작)
-.venv/bin/python -m unittest discover -s job-serch/mcp_server -v
-.venv/bin/python -m unittest discover -s job-serch/harness/tests -v
+./start.sh
 ```
 
-```zsh
-if [[ -z "$CONTROL_PLANE_API_KEY" ]]; then
-  read -rs 'CONTROL_PLANE_API_KEY?Runtime API Key: '
-  export CONTROL_PLANE_API_KEY
-  echo
-fi
-unset JOB_SEARCH_FILE_HOSTS
-tunnel-client run --profile job-search
+| 옵션 | 동작 |
+| --- | --- |
+| 옵션 없음 | 깨끗한 `main`에서 `origin/main`을 확인하고 fast-forward한 뒤 실행한다. |
+| `--no-update` | 깨끗한 현재 체크아웃에서 바로 실행한다. Git 네트워크 요청을 보내지 않는다. |
+| `--check` | 필수 파일, 전용 입력 폴더, 기존 가상환경, 설치된 의존성과 프로필 등록을 검사한다. 키 조회, 설치, Git 업데이트와 터널 실행 없이 종료한다. |
+| `--test` | 준비된 가상환경에서 임시 Run 디렉터리로 MCP 서버와 하네스 테스트를 실행한다. 원격 Git과 터널에 연결하거나 패키지를 설치하지 않는다. |
+| `--help` | 사용법을 출력한다. |
+
+시작 모드는 필요한 경우에만 `.venv`와 비공개 입력 폴더를 만든다. pip 22.2 이상의 오프라인 dry-run으로 현재 패키지가 `requirements.txt`를 만족하는지 확인하고, 필요한 경우에만 설치한다. Git 변경이나 미추적 파일이 있으면 `git status --short`로 확인한다. 기본 모드는 깨끗한 `main` 체크아웃을 사용하며, 로컬 커밋이 앞서거나 이력이 갈라져 있으면 중단한다.
+
+기본 데이터 폴더는 `~/.job-search-mcp`, 입력 폴더는 `~/Downloads/job-search-inputs`다. 기존 `JOB_SEARCH_DATA`·`JOB_SEARCH_INBOX` 설정은 그대로 적용된다. 같은 데이터 경로를 쓰는 서버나 하네스, 같은 프로필의 터널 또는 다른 터미널에서 이 스크립트가 이미 실행 중이면 중단한다. 터널은 포그라운드에서 실행한다. 연결을 유지해야 하는 Run의 상태를 확인한 뒤 Ctrl+C를 누르면 이 스크립트로 시작한 터널에 종료 신호가 전달된다.
+
+키는 `CONTROL_PLANE_API_KEY`, macOS 키체인, 터미널의 숨김 입력 순으로 읽는다. 매번 입력하는 대신 키체인을 사용하려면 아래 명령을 한 번 실행한다. 끝의 `-w`가 비밀번호 입력을 요청한다. 명령줄에 키를 적을 필요가 없다. [Apple Keychain 안내](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+
+```bash
+/usr/bin/security add-generic-password -U -s 'Job Search MCP Runtime' -a "$(id -un)" -w
 ```
 
-다른 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 준비 상태를 확인한다. 앱의 도구 목록을 새로고침하고 별도 설치한 스킬도 최신 버전으로 갱신한다. ChatGPT에서 `diagnostics_version: 11`, `file_host_policy_version: 2`, `file_host_policy: chatgpt-default` 및 도구 22개 인식을 확인한다.
+`tunnel-client doctor`가 통과하면 터널을 시작한다. 실제 연결 준비 상태는 별도 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 확인한다. 다른 포트를 설정한 경우 시작 시 표시되는 주소를 사용한다. [ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 연결을 새로고침하고 `health_check`를 호출한다. `start.sh`는 기존 stdio 프로필용이며, OAuth와 Work Events를 사용하는 HTTP 실행은 [별도 Work 설정 절차](job-serch/mcp_server/README.md#work의-최초-설정)를 따른다.
 
 ## 매번 실행
 
@@ -126,7 +118,7 @@ tunnel-client run --profile job-search
 
 스킬은 기본적으로 전용 폴더의 전체 HTML을 선택한다. 새 파일만 요청하면 완료 기록이 없는 입력으로 범위를 좁힌다. 선택 범위를 확인한 뒤, 필요한 경우 연결된 Notion 세 자료를 조회한 뒤 `begin_inbox_pipeline`을 호출한다. Python이 파일 검증, 스냅샷, 파싱, 중복 제거, 상세 수집과 CSV 생성을 담당한다. ChatGPT는 실제 자료를 읽고 판정을 제출한다. 계속 진행 중이면 이후 동일 Run을 재개한다. 결과 CSV는 Mac 작업 폴더에 생성되며, 채팅 파일 첨부는 클라이언트가 정확한 원본 바이트를 복원해 파일로 제공할 수 있을 때 사용한다.
 
-v8 staged batch와 기존 ChatGPT 첨부도 사용할 수 있다. 설정, 전체 22개 도구 계약, 실패 시 처리 방법은 [MCP 운영 가이드](job-serch/mcp_server/README.md)를 참고한다.
+v8 staged batch와 기존 ChatGPT 첨부도 사용할 수 있다. 설정, 전체 23개 도구 계약, 실패 시 처리 방법은 [MCP 운영 가이드](job-serch/mcp_server/README.md)를 참고한다.
 
 ## Work에서 이벤트로 이어서 실행
 

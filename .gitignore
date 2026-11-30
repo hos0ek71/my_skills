@@ -1,0 +1,9 @@
+# Local Job Search dependencies, credentials and data
+/.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+/.job-search-mcp/
+/job-search-inputs/
