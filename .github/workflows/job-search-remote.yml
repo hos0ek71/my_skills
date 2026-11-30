@@ -104,7 +104,7 @@ jobs:
           [[ ${#files[@]} -gt 0 ]]
           python3 "$root/job-serch/harness/run.py" start --html "${files[@]}" --applied "$root/input/applied.json" --notion-scope "$(cat "$root/input/notion-scope.txt")" --out "$root/work"
           python3 "$root/job-serch/harness/run.py" status --out "$root/work"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.phase == 'start' && success()
         with:
           name: job-search-start
@@ -128,7 +128,7 @@ jobs:
           cp request/job-search-input/judgments.json "$root/judgments.json"
           python3 "$root/job-serch/harness/run.py" finalize --out "$root/work" --judgments "$root/judgments.json" --date "$(TZ=Asia/Seoul date +%F)" --guro-estimate
           python3 "$root/job-serch/harness/run.py" status --out "$root/work"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.phase == 'finalize' && success()
         with:
           name: job-search-final
