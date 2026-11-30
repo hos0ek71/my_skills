@@ -1,0 +1,54 @@
+"""Contract test through the real ASGI endpoint and MCP SDK."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PROBE = """
+import base64, json
+from starlette.testclient import TestClient
+from server import create_http_app, runner, EVENTS_TOKEN
+
+scope = "지원목록 0/0 · 취업 기준 1/1 · 프로젝트 1/1"
+run = runner.store_inputs([("page.html", b"<html></html>")], [], scope)["run_id"]
+runner.events.send = lambda url, body, headers: (200, body)
+headers = {"Accept":"application/json, text/event-stream", "Authorization":"Bearer "+EVENTS_TOKEN}
+with TestClient(create_http_app(), base_url="http://127.0.0.1:8787") as client:
+    def call(method, params=None, *, auth=True):
+        req = {"id": 1, "jsonrpc":"2.0", "method":method}
+        if params is not None:
+            req["params"] = params
+        response = client.post("/mcp", json=req, headers=headers if auth else {})
+        if not auth:
+            assert response.status_code == 401, response.status_code
+        else:
+            assert response.status_code == 200, response.text
+        return response.json()
+    init = call("initialize", {"protocolVersion":"2025-03-26", "capabilities":{},
+                               "clientInfo":{"name":"test","version":"1"}})
+    assert init["result"]["capabilities"]["events"] == {}, init
+    assert len(call("tools/list")["result"]["tools"]) == 17
+    assert call("events/list", auth=False)["error"]["code"] == -32024
+    events = call("events/list")["result"]["events"]
+    assert set(e["name"] for e in events) == {"pipeline.started","pipeline.review_ready","pipeline.completed","pipeline.failed"}
+    payload = {"name":"pipeline.review_ready","arguments":{"run_id":run},
+               "delivery":{"mode":"webhook","url":"https://receiver.example.org/one",
+                           "secret":"whsec_"+base64.b64encode(b"x"*32).decode()}}
+    assert call("events/subscribe",payload)["result"]["id"].startswith("sub_")
+    payload["delivery"].pop("secret")
+    assert call("events/unsubscribe",payload)["result"] == {}
+    assert not runner.events.active_review(run)
+runner.close()
+"""
+
+
+class HTTPEventsTest(unittest.TestCase):
+    def test_authenticated_discovery_tools_subscribe_and_unsubscribe(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = subprocess.run([sys.executable, "-c", PROBE, "--http"], cwd=Path(__file__).parent,
+                                 env={**os.environ, "JOB_SEARCH_DATA": temp,
+                                      "JOB_SEARCH_DEV_MCP_TOKEN": "x" * 48},
+                                 capture_output=True, text=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)

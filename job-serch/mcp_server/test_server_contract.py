@@ -27,7 +27,7 @@ class ServerContractTest(unittest.TestCase):
                     self.assertEqual(set(tools["begin_inbox_pipeline"].inputSchema["required"]),
                                      {"applied", "notion_scope"})
                     health = await session.call_tool("health_check", {})
-                    self.assertEqual(json.loads(health.content[0].text)["diagnostics_version"], 9)
+                    self.assertEqual(json.loads(health.content[0].text)["diagnostics_version"], 10)
                     self.assertEqual(tools["begin_inbox_pipeline"].inputSchema["properties"]["mode"]["default"], "full")
                     empty = await session.call_tool("inspect_input_folder", {"mode": "incremental"})
                     self.assertEqual(json.loads(empty.content[0].text)["status"], "empty")

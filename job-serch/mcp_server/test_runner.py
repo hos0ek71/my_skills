@@ -149,7 +149,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(self.runner.upload(self.files, ["test"], self.scope)["status"], "uploaded")
         self.assertEqual(self.runner.health()["default_observed_azure_host_count"], 1)
         self.assertEqual(self.runner.health()["file_host_policy_version"], 2)
-        self.assertEqual(self.runner.health()["diagnostics_version"], 9)
+        self.assertEqual(self.runner.health()["diagnostics_version"], 10)
         with self.assertRaises(UploadError):
             approved_file_host(self.files[0], {"files.oaiusercontent.com"})
         self.assertEqual(approved_file_host(self.files[0], {host}), host)

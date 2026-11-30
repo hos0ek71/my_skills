@@ -14,6 +14,7 @@
   python3 collect_postings.py <입력.csv> --out <출력폴더> [--limit N] [--rows 1,43,45] [--sleep 2.0]
 같은 출력 폴더에서 재개한다. 성공 캐시는 재사용하고 공고·회사 실패는 독립 복구한다.
 """
+from collections import Counter
 import argparse, csv, html, io, json, os, re, sys, time
 import hashlib
 from pathlib import Path
@@ -459,6 +460,24 @@ def collect(csv_path, out, sleep=2.0, limit=0, rows_filter='', skip_homepage=Fal
     pp,cp=folder/'postings.jsonl',folder/'companies.jsonl'
     old_posts,old_companies=load_cache(pp),load_cache(cp)
     posts={}; companies={}; failures={}
+    counts = Counter()
+    started, last_log = time.time(), 0
+    progress_path = folder / "collect-progress.json"
+    log_path = folder / "collect-diagnostics.log"
+
+    def save_progress(log=False):
+        nonlocal last_log
+        now = time.time()
+        payload = dict(total=len(selected), started=started, updated=now, statuses=dict(counts))
+        tmp = progress_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(progress_path)
+        if log and (now - last_log >= 30 or sum(counts.values()) == len(selected)):
+            with log_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(payload, separators=(",", ":")) + "\n")
+            last_log = now
+
+    save_progress(log=True)
     blockfile=folder/'blocked_hosts.json'
     blocked_hosts=set(json.loads(blockfile.read_text(encoding='utf-8'))) if blockfile.exists() else set()
     for cached in [*old_posts.values(),*old_companies.values()]:
@@ -507,6 +526,8 @@ def collect(csv_path, out, sleep=2.0, limit=0, rows_filter='', skip_homepage=Fal
                            text_len=len(text),flags=find_flags(text) if status in ('ok','mixed') else {},final_url=result['final'])
         posts[key]=rec
         atomic_jsonl(pp,posts.values())
+        counts[rec["status"]] += 1
+        save_progress(log=True)
         if platform != 'saramin' or not name or rec['status']=='blocked': continue
         # Until legal identity is verified, keep company data scoped to the posting.
         ck=f'saramin:{pid}'
