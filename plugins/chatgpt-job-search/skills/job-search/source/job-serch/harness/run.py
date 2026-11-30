@@ -24,7 +24,8 @@ RANK = ROOT / "rank-companies" / "scripts"
 COLLECT = RANK / "collect_postings.py"
 PACK = RANK / "pack_batches.py"
 OUTPUT = RANK / "build_outputs.py"
-SCRIPTS = (BUILD, EXTRACT, COLLECT, PACK, OUTPUT, RANK / "score.py", RANK / "safe_http.py", Path(__file__))
+SCRIPTS = (BUILD, EXTRACT, COLLECT, PACK, OUTPUT, RANK / "score.py", RANK / "safe_http.py",
+           RANK / "collection_store.py", RANK / "collection_profile.py", Path(__file__))
 COLUMNS = ("번호", "페이지", "기업명", "공고명", "근무지역", "경력",
            "학력", "고용형태", "직무태그", "마감표시", "공고ID", "공고URL")
 KNOWN = {"ok", "mixed", "image", "empty", "blocked", "expired",
@@ -118,7 +119,8 @@ def collected(work, rows):
     if not summary_path.is_file() or not post_path.is_file():
         raise GateError("수집 요약 또는 postings.jsonl 없음")
     summary = read_json(summary_path)
-    posts = [json.loads(s) for s in post_path.read_text(encoding="utf-8").splitlines() if s.strip()]
+    with post_path.open(encoding="utf-8") as stream:
+        posts = [json.loads(line) for line in stream if line.strip()]
     by_id = {}
     source_digest = digest(work / "채용공고.csv")
     for post in posts:
@@ -355,13 +357,24 @@ def start(args):
         command(state, BUILD, "build", argv, lambda: verify_build(work, state))
     rows = listing(csv_path, allow_empty=bool(state.get("extraction")))
     state["listing_rows"] = len(rows)
+    extract = state.get("extraction", {})
+    unique = extract.get("unique_rows")
+    state["listing_counts"] = {"extracted_unique": unique,
+                               "applied_companies_excluded": unique - len(rows) if type(unique) is int else None,
+                               "preselection_excluded": 0}
     save_json(manifest_path, state)
     if state["steps"].get("collect", {}).get("status") != "verified":
         argv = [sys.executable, "-I", str(COLLECT), str(csv_path), "--out", str(work),
                 "--sleep", str(args.sleep)]
+        argv.extend(["--workers", str(getattr(args, "collect_workers", 2))])
+        if getattr(args, "collect_profile", False):
+            argv.append("--profile")
+        if getattr(args, "collect_reuse_https", False):
+            argv.append("--reuse-https")
         command(state, COLLECT, "collect", argv,
                 lambda: ([work / "postings.jsonl", work / "summary.json", work / "companies.jsonl"]
-                         + ([work / "blocked_hosts.json"] if (work / "blocked_hosts.json").is_file() else [])
+                         + [work / name for name in ("blocked_hosts.json", "collect-profile.json", "list-review.jsonl")
+                            if (work / name).is_file()]
                          if collected(work, rows) else []))
     posts, counts = collected(work, rows)
     state["collection"] = counts
@@ -513,6 +526,9 @@ def main():
     first.add_argument("--applied", type=Path)
     first.add_argument("--notion-scope")
     first.add_argument("--out", type=Path, required=True)
+    first.add_argument("--collect-workers", type=int, choices=(1, 2), default=2)
+    first.add_argument("--collect-profile", action="store_true")
+    first.add_argument("--collect-reuse-https", action="store_true")
     first.add_argument("--sleep", type=float, default=2.0)
     first.add_argument("--resume", action="store_true")
     first.add_argument("--repair-pack", action="store_true", help="resume only a failed Pack with unchanged script hashes")

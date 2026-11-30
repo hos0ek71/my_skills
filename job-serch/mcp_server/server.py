@@ -1,5 +1,10 @@
 """Private single-tenant MCP prototype. Stdio by default; authenticated remote gateway required."""
 import asyncio
+import hashlib
+import hmac
+import logging
+import threading
+import sys
 import json
 import os
 from pathlib import Path
@@ -7,11 +12,39 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp import types
 from runner import Runner, UploadError
+from events import EventError, descriptor
 
-server = Server("job-search")
+class JobSearchServer(Server):
+    events_enabled = False
+
+    def get_capabilities(self, notification_options, experimental_capabilities):
+        value = super().get_capabilities(notification_options, experimental_capabilities)
+        return value.model_copy(update={"events": {}}) if self.events_enabled else value
+
+
+EVENTS_TOKEN = os.environ.get("JOB_SEARCH_DEV_MCP_TOKEN", "")
+HTTP_MODE = "--http" in sys.argv[1:]
+if HTTP_MODE and EVENTS_TOKEN and (len(EVENTS_TOKEN) < 32 or not EVENTS_TOKEN.isascii() or any(c.isspace() for c in EVENTS_TOKEN)):
+    raise SystemExit("JOB_SEARCH_DEV_MCP_TOKEN requires at least 32 ASCII characters.")
+oauth = None
+if HTTP_MODE:
+    config = [os.environ.get("JOB_SEARCH_OAUTH_" + suffix, "")
+              for suffix in ("ISSUER", "JWKS_URL", "RESOURCE", "SUBJECT")]
+    if any(config):
+        if not all(config) or EVENTS_TOKEN:
+            raise SystemExit("Supply the four OAuth settings without the development token.")
+        from event_auth import OAuthOwner
+        oauth = OAuthOwner(*config, os.environ.get("JOB_SEARCH_OAUTH_SCOPE", "job-search"))
+event_owner = oauth.owner if oauth else (
+    hashlib.sha256(EVENTS_TOKEN.encode()).hexdigest() if HTTP_MODE and EVENTS_TOKEN else None)
+server = JobSearchServer("job-search")
 runner = Runner(Path(os.environ.get("JOB_SEARCH_DATA", "~/.job-search-mcp")).expanduser(),
                 os.environ.get("JOB_SEARCH_FILE_HOSTS", "").split(","),
-                inbox=os.environ.get("JOB_SEARCH_INBOX", "~/Downloads/job-search-inputs"))
+                inbox=os.environ.get("JOB_SEARCH_INBOX", "~/Downloads/job-search-inputs"),
+                event_owner=event_owner,
+                event_hosts=[value.strip().lower() for value in
+                             os.environ.get("JOB_SEARCH_EVENT_CALLBACK_HOSTS", "").split(",") if value.strip()])
+server.events_enabled = runner.events.owner is not None
 
 FILE = {"type":"object","properties":{k:{"type":"string"} for k in
         ("download_url","file_id","mime_type","file_name")},
@@ -20,6 +53,7 @@ ID = {"type":"string","pattern":"^[0-9a-f]{32}$"}
 STR = {"type":"string"}
 INT = {"type":"integer","minimum":0}
 BOOL = {"type":"boolean"}
+NOTION_REVISION = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
 INBOX_MODE = {"type": "string", "enum": ["full", "incremental"], "default": "full"}
 
 def tool(name, description, props, required, read_only=False, meta=None):
@@ -31,11 +65,11 @@ def tool(name, description, props, required, read_only=False, meta=None):
 
 TOOLS = [
     tool("inspect_input_folder", "Inspect the dedicated Mac HTML inbox. Full snapshot by default; use incremental only on explicit request. Takes no path.", {"mode": INBOX_MODE}, [], True),
-    tool("begin_inbox_pipeline", "Snapshot all current HTML by default and start the verified pipeline using actual Notion counts. Incremental selects files without a completed run. No path, URL, or Batch ID.", {"applied":{"type":"array","items":STR},"notion_scope":STR,"mode": INBOX_MODE, "wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["applied","notion_scope"]),
+    tool("begin_inbox_pipeline", "Snapshot all current HTML by default and start the verified pipeline using actual Notion counts. Incremental selects files without a completed run. No path, URL, or Batch ID.", {"applied":{"type":"array","items":STR},"notion_scope":STR,"mode": INBOX_MODE, "prepare_only": BOOL, "notion_revision": NOTION_REVISION, "wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["applied","notion_scope"]),
     tool("replay_pipeline", "Create or resume a linked run after a failure using the preserved verified HTML. Optionally provide fresh Notion names and counts together.", {"run_id":ID,"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["run_id"]),
     tool("begin_local_pipeline","Run an operator-staged local HTML snapshot by batch ID. No URL or filesystem path accepted. Obtain the batch ID from the user after stage_inputs.py; continue with advance_pipeline.",{"batch_id":ID,"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["batch_id","applied","notion_scope"]),
     tool("begin_pipeline","Upload authorized attached HTML and immediately queue build/collect/pack. Continue with advance_pipeline until review or delivery.",{"files":{"type":"array","items":FILE,"minItems":1,"maxItems":30},"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["files","applied","notion_scope"],meta={"openai/fileParams":["files"]}),
-    tool("advance_pipeline","Continue existing run by its state: start, bounded wait, pack repair, validate full judgments or accumulate batches with merge_judgments, or return verified result metadata. Does not invent AI judgments or verify client delivery.",{"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}},"merge_judgments":BOOL,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["run_id"]),
+    tool("advance_pipeline","Continue existing run by its state: start, bounded wait, pack repair, validate full judgments or accumulate batches with merge_judgments, or return verified result metadata. Does not invent AI judgments or verify client delivery.",{"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}},"merge_judgments":BOOL,"require_review_subscription":BOOL,"notion_revision":NOTION_REVISION,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["run_id"]),
     tool("list_runs","List persisted run IDs and filenames for explicit recovery; no posting content.",{},[],True),
     tool("health_check","Check Python, installed dependencies, harness scripts and file host policy; does not claim site reachability.",{},[],True),
     tool("upload_inputs","Upload attached HTML via ChatGPT file parameters, not bare IDs or local paths. Scope: 지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N using actual counts.",
@@ -50,7 +84,7 @@ TOOLS = [
          {"run_id":ID,"name":STR,"offset":INT},["run_id"],True),
     tool("validate_judgments","Read-only preflight of all judgments using actual output rules; returns row-specific errors.",{"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}}},["run_id","judgments"],True),
     tool("finalize_pipeline","Validate then queue finalize; corrected judgments may retry a failed outputs stage on the same run.",
-         {"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}}},["run_id","judgments"]),
+         {"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}},"notion_revision":NOTION_REVISION},["run_id","judgments"]),
     tool("download_results","List validated final CSVs or return exact bytes in base64 pages with SHA256. Reassemble before delivery.",
          {"run_id":ID,"name":STR,"offset":INT},["run_id"],True),
 ]
@@ -64,7 +98,8 @@ def call(name,a):
         return runner.inbox_status(mode=a.get("mode", "full"))
     if name == "begin_inbox_pipeline":
         return runner.begin_inbox(a["applied"], a["notion_scope"], a.get("wait_seconds", 8),
-                                  mode=a.get("mode", "full"))
+                                  mode=a.get("mode", "full"), prepare_only=a.get("prepare_only", False),
+                                  notion_revision=a.get("notion_revision"))
     if name == "replay_pipeline":
         return runner.replay(a["run_id"], a.get("wait_seconds", 8),
                              applied=a.get("applied"), scope=a.get("notion_scope"))
@@ -74,7 +109,9 @@ def call(name,a):
         return runner.begin(a["files"],a["applied"],a["notion_scope"],a.get("wait_seconds",8))
     if name=="advance_pipeline":
         return runner.advance(a["run_id"], a.get("judgments"), a.get("wait_seconds", 8),
-                              merge_judgments=a.get("merge_judgments", False))
+                              merge_judgments=a.get("merge_judgments", False),
+                              require_review_subscription=a.get("require_review_subscription", False),
+                              notion_revision=a.get("notion_revision"))
     if name=="list_runs":
         return runner.list_runs()
     if name=="health_check":
@@ -92,7 +129,7 @@ def call(name,a):
     if name=="validate_judgments":
         return runner.validate_judgments(a["run_id"],a["judgments"])
     if name=="finalize_pipeline":
-        return runner.enqueue(a["run_id"],"finalize",a["judgments"])
+        return runner.enqueue(a["run_id"],"finalize",a["judgments"],notion_revision=a.get("notion_revision"))
     if name in {"get_review_batches","download_results"}:
         final=name=="download_results"
         if "name" not in a:
@@ -116,26 +153,166 @@ async def main():
     async with stdio_server() as (read,write):
         await server.run(read,write,server.create_initialization_options())
 
+def create_http_app():
+    from contextlib import asynccontextmanager
+    import time
+
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
+    from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    manager = StreamableHTTPSessionManager(app=server, stateless=True, json_response=True)
+    security = TransportSecurityMiddleware(TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["127.0.0.1:8787", "localhost:8787"],
+        allowed_origins=[],
+    ))
+    methods = {"events/list", "events/subscribe", "events/unsubscribe"}
+    stopped = threading.Event()
+
+    def dispatch():
+        next_check = 0
+        while not stopped.is_set():
+            runner.events.wake.clear()
+            try:
+                if time.monotonic() >= next_check:
+                    runner.reconcile_events()
+                    runner.events.purge(time.time())
+                    next_check = time.monotonic() + 30
+                if runner.events.deliver_one():
+                    continue
+            except Exception:
+                logging.getLogger("job-search").warning("Event dispatch deferred")
+            runner.events.wake.wait(5)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        async with manager.run():
+            worker = None
+            if server.events_enabled:
+                worker = threading.Thread(target=dispatch, name="mcp-event-dispatch", daemon=True)
+                worker.start()
+            try:
+                yield
+            finally:
+                stopped.set()
+                runner.events.wake.set()
+                if worker:
+                    await asyncio.to_thread(worker.join, 12)
+
+    async def protected_resource(_request):
+        return JSONResponse(oauth.metadata())
+
+    def error(request_id, code, message, *, status=200, data=None):
+        body = {"code": code, "message": message}
+        if data:
+            body["data"] = data
+        headers = None
+        if status in (401, 403):
+            challenge = "Bearer"
+            if oauth:
+                from urllib.parse import urlsplit, urlunsplit
+                parsed = urlsplit(oauth.resource)
+                metadata = urlunsplit((parsed.scheme, parsed.netloc,
+                    "/.well-known/oauth-protected-resource" + parsed.path.rstrip("/"), "", ""))
+                challenge += f' resource_metadata="{metadata}", scope="{oauth.scope}"'
+                if status == 403:
+                    challenge += ', error="insufficient_scope"'
+            headers = {"WWW-Authenticate": challenge}
+        return JSONResponse({"jsonrpc": "2.0", "id": request_id, "error": body}, status_code=status, headers=headers)
+
+    async def handle(scope, receive, send):
+        if event_owner is None:
+            return await manager.handle_request(scope, receive, send)
+
+        request = Request(scope, receive)
+        authorization = request.headers.get("authorization", "")
+        if oauth:
+            auth_status = await asyncio.to_thread(oauth.check, authorization)
+        else:
+            auth_status = 200 if hmac.compare_digest(authorization.encode(), b"Bearer " + EVENTS_TOKEN.encode()) else 401
+        if auth_status != 200:
+            return await error(None, -32024, "Forbidden", status=auth_status)(scope, receive, send)
+        rejected = await security.validate_request(request, is_post=request.method == "POST")
+        if rejected:
+            return await rejected(scope, receive, send)
+        if request.method != "POST":
+            return await manager.handle_request(scope, receive, send)
+
+        body = bytearray()
+        async for piece in request.stream():
+            if len(body) + len(piece) > 4 * 1024 * 1024:
+                return await error(None, -32600, "Request too large", status=413)(scope, receive, send)
+            body.extend(piece)
+        try:
+            message = json.loads(body)
+        except (ValueError, UnicodeError, RecursionError):
+            message = None
+        method = message.get("method") if isinstance(message, dict) else None
+        if server.events_enabled and isinstance(method, str) and method in methods:
+            request_id = message.get("id")
+            version = request.headers.get("mcp-protocol-version")
+            accept = request.headers.get("accept", "")
+            if "application/json" not in accept and "*/*" not in accept:
+                result = error(None, -32600, "Client must accept application/json", status=406)
+            elif version is not None and version not in SUPPORTED_PROTOCOL_VERSIONS:
+                result = error(None, -32600, "Unsupported MCP protocol version", status=400)
+            elif (message.get("jsonrpc") != "2.0" or type(request_id) not in (int, str)
+                    or len(body) > 65536):
+                result = error(None, -32600, "Invalid Events request")
+            else:
+                try:
+                    params = message.get("params", {})
+                    if method == "events/list":
+                        if not isinstance(params, dict) or params.keys() - {"cursor", "_meta"} or params.get("cursor") is not None:
+                            raise EventError(-32602, "Invalid params")
+                        data = descriptor()
+                    else:
+                        action = runner.events.subscribe if method == "events/subscribe" else runner.events.unsubscribe
+                        data = await asyncio.to_thread(action, params)
+                    result = JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": data})
+                except EventError as exc:
+                    result = error(request_id, exc.code, str(exc), data=exc.data)
+                except Exception:
+                    logging.getLogger("job-search").warning("Events request failed")
+                    result = error(request_id, -32603, "Internal error")
+            return await result(scope, receive, send)
+
+        first = True
+
+        async def forward_body():
+            nonlocal first
+            if first:
+                first = False
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return await receive()
+
+        return await manager.handle_request(scope, forward_body, send)
+
+    class MCPEndpoint:
+        async def __call__(self, scope, receive, send):
+            await handle(scope, receive, send)
+
+    endpoint = MCPEndpoint()
+    routes = [Route("/mcp", endpoint), Route("/mcp/", endpoint)]
+    if oauth:
+        routes.extend(Route(path, protected_resource) for path in
+                      ("/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"))
+    return Starlette(routes=routes, lifespan=lifespan)
+
+
 def http_main():
     import uvicorn
-    from contextlib import asynccontextmanager
-    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-    from starlette.applications import Starlette
-    from starlette.routing import Mount
-    manager = StreamableHTTPSessionManager(app=server,stateless=True,json_response=True)
-    @asynccontextmanager
-    async def lifespan(app):
-        async with manager.run():
-            yield
-    async def handle(scope,receive,send):
-        await manager.handle_request(scope,receive,send)
-    app = Starlette(routes=[Mount("/mcp",app=handle)],lifespan=lifespan)
-    # Do not expose this listener directly. A trusted auth gateway/tunnel must front it.
-    uvicorn.run(app,host="127.0.0.1",port=8787,access_log=False)
 
-if __name__=="__main__":
-    import sys
-    if sys.argv[1:]==["--http"]:
+    uvicorn.run(create_http_app(), host="127.0.0.1", port=8787, access_log=False)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--http"]:
         http_main()
     elif not sys.argv[1:]:
         asyncio.run(main())

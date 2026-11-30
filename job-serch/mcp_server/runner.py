@@ -5,10 +5,14 @@ import http.client
 import importlib
 import importlib.metadata
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
+import signal
+import time
 import subprocess
 import sys
 import threading
@@ -25,6 +29,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = ROOT / "harness/run.py"
 sys.path.insert(0, str(ROOT / "rank-companies/scripts"))
 from safe_http import PinnedHTTPSConnection, public_address
+from events import EventStore, OfflineEventIndex, iso
+from progress import collect_progress
 MAX_RUNS = 20
 
 def sha(data):
@@ -134,7 +140,8 @@ def download(file, hosts, limit):
     return data
 
 class Runner:
-    def __init__(self, root, hosts, fetch=download, harness=HARNESS, *, inbox=None, settle_seconds=3):
+    def __init__(self, root, hosts, fetch=download, harness=HARNESS, *, inbox=None, settle_seconds=3,
+                 event_owner=None, event_hosts=()):
         self.root = private_dir(Path(root).expanduser().absolute(), create=True)
         self.inbox = Path(inbox).expanduser().absolute() if inbox is not None else None
         self.settle_seconds = settle_seconds
@@ -154,12 +161,131 @@ class Runner:
         self.harness = Path(harness).resolve()
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.lock = threading.RLock()
+        self.active_children = {}
+        try:
+            self.events = EventStore(self.root, event_owner, self.event_access, hosts=event_hosts)
+        except (OSError, ValueError, sqlite3.Error):
+            logging.getLogger("job-search").warning("Events index unavailable; pipeline tools remain enabled")
+            self.events = OfflineEventIndex()
         # Single server process only. Mark interrupted executions fail-closed.
         for p in self.run_paths():
             state = self.state(p)
             if state["status"] in {"running", "queued", "uploading"}:
-                state.update(status="failed", error="RUN_INTERRUPTED")
-                save(p / "state.json", state)
+                if not self.recover_finished_phase(p, state):
+                    state.update(status="failed", error="RUN_INTERRUPTED")
+                self.publish_state(p, state)
+        self.reconcile_events()
+
+    def event_access(self, run_id):
+        try:
+            return self.state(self.path(run_id))["status"]
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def recover_finished_phase(self, path, state):
+        if state["status"] != "running":
+            return False
+        import runpy
+        try:
+            manifest = json.loads((path / "work/manifest.json").read_text())
+            goal = manifest["status"]
+            ready = goal == "awaiting_judgments" and state.get("phase") != "finalize"
+            done = goal in {"complete", "partial"} and state.get("phase") == "finalize"
+            if not (ready or done):
+                return False
+            ns = runpy.run_path(str(self.harness))
+            ns["preflight"](manifest)
+            steps = ("build", "collect", "pack", "outputs") if done else ("build", "collect", "pack")
+            if not all(manifest["steps"][k]["status"] == "verified" and
+                       manifest["steps"][k]["exit_code"] == 0 for k in steps):
+                return False
+            if done:
+                ns["verify_hashes"](manifest["steps"]["outputs"]["artifacts"], "outputs")
+            state.update(status=goal, exit_code=0, recovered_manifest=True)
+            return True
+        except Exception:
+            return False
+
+    def publish_state(self, path, state):
+        # Atomic state document is the journal. SQLite is a derived delivery index.
+        status = state["status"]
+        state["state_version"] = state.get("state_version", 0) + 1
+        try:
+            event = self.transition_event(path, state)
+        except (OSError, ValueError, TypeError, KeyError):
+            logging.getLogger("job-search").warning("Run transition metadata was unavailable for Events")
+            event = None
+        if event:
+            state.setdefault("event_journal", []).append(event)
+        save(path / "state.json", state)
+        if event:
+            try:
+                self.events.record([event])
+            except Exception:
+                logging.getLogger("job-search").warning("Event index write deferred to reconciliation")
+                self.events.wake.set()
+
+    def transition_event(self, path, state):
+        status = state["status"]
+        journal = state.get("event_journal", [])
+        name = {"running": "started", "awaiting_judgments": "review_ready",
+                "complete": "completed", "partial": "completed", "failed": "failed"}.get(status)
+        if not name:
+            return None
+        if name == "started" and (state.get("phase") != "start"
+                                  or any(e["name"] == "pipeline.started" for e in journal)):
+            return None
+        try:
+            manifest = json.loads((path / "work/manifest.json").read_text())
+        except (OSError, ValueError):
+            manifest = {}
+        steps = manifest.get("steps", {})
+        phase = next((k for k in ("build", "collect", "pack", "outputs")
+                      if steps.get(k, {}).get("status") in {"running", "failed"}), None)
+        if not phase:
+            phase = {"started": "build", "review_ready": "pack", "completed": "outputs"}.get(name, "pipeline")
+        required = ("build", "collect", "pack")
+        verified = all(steps.get(k, {}).get("status") == "verified" and steps[k].get("exit_code") == 0
+                       for k in required)
+        total = manifest.get("listing_rows")
+        if name == "review_ready" and not (verified and total and state.get("exit_code") == 0):
+            return None
+        if name == "completed" and not (verified and steps.get("outputs", {}).get("status") == "verified"
+                                        and steps["outputs"].get("exit_code") == 0 and state.get("exit_code") == 0):
+            return None
+        if name in {"review_ready", "completed"}:
+            step = "pack" if name == "review_ready" else "outputs"
+            artifacts = steps[step].get("artifacts", {})
+            work = (path / "work").resolve()
+            try:
+                if not artifacts or any(
+                    not Path(file).is_relative_to(work) or Path(file).is_symlink()
+                    or sha(Path(file).read_bytes()) != expected for file, expected in artifacts.items()
+                ):
+                    return None
+            except (OSError, ValueError):
+                return None
+        recovery = (name == "failed" and steps.get("build", {}).get("status") == "verified"
+                    and phase in {"collect", "pack", "outputs"} and not state.get("retries", {}).get(phase))
+        version = state["state_version"]
+        label = "pipeline." + name
+        counts = manifest.get("collection")
+        return {"eventId": "evt_" + sha(f"{path.name}:{version}:{label}".encode()),
+                "name": label, "timestamp": iso(time.time()), "cursor": None,
+                "data": {"run_id": path.name, "status": status, "phase": phase, "state_version": version,
+                         "listing_rows": total, "processed": sum(counts.values()) if isinstance(counts, dict) else None,
+                         "review_ready": name == "review_ready", "results_ready": name == "completed",
+                         "recoverable": recovery, "error_code": ("RUN_INTERRUPTED" if state.get("error") == "RUN_INTERRUPTED"
+                            else "PIPELINE_FAILED") if name == "failed" else None}}
+
+    def reconcile_events(self):
+        for path in self.run_paths():
+            try:
+                events = self.state(path).get("event_journal", [])
+                if events:
+                    self.events.record(events)
+            except Exception:
+                logging.getLogger("job-search").warning("Run event reconciliation deferred")
 
     def run_paths(self):
         return [p for p in self.root.iterdir()
@@ -285,7 +411,8 @@ class Runner:
                 "default_observed_azure_host_count": len(OBSERVED_AZURE_FILE_HOSTS),
                 "file_host_policy_version": 2,
                 "network_verified": False, "deployment": "single-tenant prototype",
-                "upload_protocol": "file-object-v2", "diagnostics_version": 9,
+                "upload_protocol": "file-object-v2", "diagnostics_version": 10,
+                "events_transport_enabled": self.events.owner is not None,
                 "inbox_protocol": "local-inbox-v2" if self.inbox else None,
                 "local_staging_protocol": "local-snapshot-v1",
                 "local_staging_supported": True,
@@ -304,8 +431,14 @@ class Runner:
     def execution_log(self, run_id, offset=0):
         p = self.path(run_id)
         log = p / "execution.log"
+        diagnostics = p / "work/collect-diagnostics.log"
+        live = []
+        if diagnostics.is_file() and not diagnostics.is_symlink():
+            with diagnostics.open("rb") as stream:
+                stream.seek(max(0, diagnostics.stat().st_size - 4096))
+                live = self.safe_diagnostic(stream.read(4096).decode("utf-8", errors="replace")).splitlines()[-4:]
         if not log.is_file() or log.is_symlink():
-            return {"run_id":run_id,"available":False}
+            return {"run_id":run_id,"available":False,"collector_diagnostics":live}
         if type(offset) is not int or offset < 0:
             raise ValueError("Invalid log offset")
         # Bound the returned page and read a complete UTF-8 character sequence.
@@ -318,11 +451,19 @@ class Runner:
         part = content[offset:offset+8000]
         return {"run_id":run_id,"available":True,"offset":offset,
                 "next_offset":offset+len(part) if offset+len(part)<len(content) else None,
-                "text":part,"redacted":True}
+                "text":part,"redacted":True,"collector_diagnostics":live}
 
     def status(self, run_id):
         p = self.path(run_id)
         state = self.state(p)
+        state.pop("event_journal", None)
+        if self.events.owner is not None:
+            try:
+                state["review_subscription_active"] = self.events.active_review(run_id)
+                state["event_deliveries"] = self.events.delivery_status(run_id)
+            except sqlite3.Error:
+                state["review_subscription_active"] = False
+                state["event_index_unavailable"] = True
         manifest = p / "work/manifest.json"
         if manifest.is_file():
             m = json.loads(manifest.read_text())
@@ -334,11 +475,26 @@ class Runner:
                     {**f, "original_name": original.get(f["name"], f["name"])}
                     for f in extraction["files"]]}
             steps = m.get("steps", {})
+            collect_step = steps.get("collect", {})
+            state["active_stage"] = next((label for label in ("build", "collect", "pack", "outputs")
+                                          if steps.get(label, {}).get("status") == "running"), None)
+            process = self.active_children.get(run_id)
+            state["process_running"] = process is not None and process.poll() is None
+            if collect_step.get("started") and type(m.get("listing_rows")) is int:
+                state["progress"] = collect_progress(p / "work", m["listing_rows"], collect_step,
+                    running=(state["process_running"] and collect_step.get("status") == "running"))
+                state["progress"].update(m.get("listing_counts") or {})
             labels = ("build","collect","pack","outputs")
             state["harness"]["steps"] = {k:{"status":steps.get(k,{}).get("status","pending"),
                 **{x:steps[k][x] for x in ("started","finished","exit_code") if x in steps.get(k,{})},
                 **({"error":self.safe_diagnostic(steps[k]["error"])} if "error" in steps.get(k,{}) else {})}
                 for k in labels}
+            for key, step in state["harness"]["steps"].items():
+                if step.get("started"):
+                    start_time = datetime.fromisoformat(step["started"].replace("Z", "+00:00"))
+                    end_time = (datetime.fromisoformat(step["finished"].replace("Z", "+00:00"))
+                                if step.get("finished") else datetime.now(timezone.utc))
+                    step["elapsed_seconds"] = max(0, round((end_time - start_time).total_seconds()))
             state["harness"]["verified_steps"] = sum(steps.get(k,{}).get("status")=="verified" for k in labels)
             state["harness"]["total_steps"] = len(labels)
             state["harness"]["failed_step"] = next((k for k in labels if steps.get(k,{}).get("status")=="failed"),None)
@@ -389,7 +545,8 @@ class Runner:
                 "delivery_verified":False, "requires_client":action in {"review_and_submit_judgments","download_and_verify","inspect_execution_log"},
                 "blocked":status=="failed" and action=="inspect_execution_log"}
 
-    def advance(self, run_id, judgments=None, wait_seconds=8, *, merge_judgments=False):
+    def advance(self, run_id, judgments=None, wait_seconds=8, *, merge_judgments=False,
+                require_review_subscription=False, notion_revision=None):
         """Idempotent continuation; never invent judgments or claim client delivery."""
         import time
         if type(wait_seconds) is not int or not 0 <= wait_seconds <= 10:
@@ -399,16 +556,19 @@ class Runner:
             status = s["status"]
             h = s.get("harness",{})
             if status == "uploaded":
+                if require_review_subscription and not self.events.active_review(run_id):
+                    raise UploadError("REVIEW_SUBSCRIPTION_REQUIRED", "Subscribe to pipeline.review_ready for this run before starting.")
                 self.enqueue(run_id,"start")
             elif h.get("can_repair_pack") or h.get("can_retry_collect"):
                 self.resume(run_id)
             elif (status=="awaiting_judgments" or h.get("can_retry_finalize")) and judgments is not None:
                 try:
+                    self.check_notion_revision(s, notion_revision)
                     if merge_judgments:
                         judgments = self.merge_judgments(run_id, judgments, h.get("listing_rows"))
                         if judgments is None:
                             return self.status(run_id)
-                    self.enqueue(run_id,"finalize",judgments)
+                    self.enqueue(run_id,"finalize",judgments, notion_revision=notion_revision)
                 except UploadError as exc:
                     if exc.code != "INVALID_JUDGMENTS":
                         raise
@@ -422,7 +582,8 @@ class Runner:
                 break
             time.sleep(min(0.25,max(0,deadline-time.monotonic())))
         if s["status"] == "awaiting_judgments" and s.get("harness", {}).get("listing_rows") == 0:
-            return self.advance(run_id, judgments=[], wait_seconds=max(0, int(deadline - time.monotonic())))
+            return self.advance(run_id, judgments=[], wait_seconds=max(0, int(deadline - time.monotonic())),
+                                notion_revision=s.get("notion_revision"))
         if s["workflow"]["next_action"]=="review_and_submit_judgments":
             s["review_files"]=self.outputs(run_id)
         elif s["workflow"]["next_action"]=="download_and_verify":
@@ -534,14 +695,18 @@ class Runner:
                 result.update(run_id=run_id, run_status=self.state(self.path(run_id))["status"])
             return result
 
-    def begin_inbox(self, applied, scope, wait_seconds=8, *, mode="full"):
+    def begin_inbox(self, applied, scope, wait_seconds=8, *, mode="full", prepare_only=False, notion_revision=None):
         self.check_wait(wait_seconds)
         self.validate_scope(applied, scope)
+        if prepare_only and (self.events.owner is None or not isinstance(notion_revision, str)
+                             or not re.fullmatch(r"[0-9a-f]{64}", notion_revision)):
+            raise UploadError("EVENT_PREPARATION_UNAVAILABLE", "Use authenticated Events HTTP and supply a Notion evidence SHA-256.")
         with self.lock:
             status, selected, run_id, _ = self.inbox_selection(self.scan_inbox(), mode)
             if status == "new":
+                provenance = {"notion_revision": notion_revision} if prepare_only else {}
                 run_id = self.store_inputs(selected.values(), applied, scope, input_mode="inbox",
-                                           inbox_mode=mode)["run_id"]
+                                           inbox_mode=mode, **provenance)["run_id"]
             if run_id is None:
                 return {"status": status, "mode": mode}
             state = self.state(self.path(run_id))
@@ -549,6 +714,11 @@ class Runner:
             if state["scope"] != scope or state["applied_sha256"] != expected:
                 raise UploadError("NOTION_SNAPSHOT_CHANGED", "The existing run used a different Notion snapshot.",
                                   run_id=run_id)
+            if prepare_only:
+                if state.get("notion_revision") != notion_revision:
+                    raise UploadError("NOTION_SNAPSHOT_CHANGED", "The existing run has a different Notion evidence revision.",
+                                      run_id=run_id)
+                return self.status(run_id)
         return self.advance(run_id, wait_seconds=wait_seconds)
 
     def verified_snapshot(self, path, state):
@@ -669,7 +839,12 @@ class Runner:
             phase = "retry_collect" if status.get("can_retry_collect") else "repair_pack"
             return self.enqueue(run_id, phase)
 
-    def enqueue(self, run_id, phase, judgments=None):
+    @staticmethod
+    def check_notion_revision(state, revision):
+        if state.get("notion_revision") and state["notion_revision"] != revision:
+            raise UploadError("NOTION_REVISION_MISMATCH", "Re-read the approved Notion evidence and verify its fingerprint before judging.")
+
+    def enqueue(self, run_id, phase, judgments=None, *, notion_revision=None):
         with self.lock:
             p = self.path(run_id)
             s = self.state(p)
@@ -696,6 +871,7 @@ class Runner:
                 s.setdefault("retries", {})[step] = 1
                 args = ["start", "--resume", "--out", str(p / "work")]
             elif phase == "finalize":
+                self.check_notion_revision(s, notion_revision)
                 if s["status"] not in {"awaiting_judgments","failed"} or not isinstance(judgments,list):
                     raise ValueError("Finalize requires completed start and judgments array")
                 validation = self.validate_judgments(run_id,judgments)
@@ -713,27 +889,43 @@ class Runner:
             s.pop("error",None)
             s.pop("exit_code",None)
             s.update(status="queued",phase=phase)
-            save(p/"state.json",s)
+            self.publish_state(p, s)
             self.pool.submit(self.execute,p,args)
             return {"run_id":run_id,"status":"queued","phase":phase}
 
     def execute(self,p,args):
         s = self.state(p)
         s["status"] = "running"
-        save(p/"state.json",s)
+        self.publish_state(p, s)
         try:
             env = {k:v for k,v in os.environ.items() if k in {"PATH","LANG","LC_ALL","TZ","SSL_CERT_FILE","SSL_CERT_DIR"}}
             env["TZ"] = "Asia/Seoul"
             with (p/"execution.log").open("ab") as log:
-                proc = subprocess.run([sys.executable,"-I",str(self.harness),*args],
-                                      stdout=log,stderr=log,timeout=14_400,env=env,
-                                      pass_fds=(self.process_lock.fileno(),))
+                with subprocess.Popen([sys.executable,"-I",str(self.harness),*args], stdout=log, stderr=log,
+                                      env=env, start_new_session=True, pass_fds=(self.process_lock.fileno(),)) as proc:
+                    self.active_children[p.name] = proc
+                    try:
+                        proc.wait(timeout=14_400)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        raise
+                    finally:
+                        self.active_children.pop(p.name, None)
             m = json.loads((p/"work/manifest.json").read_text())
             allowed = {"awaiting_judgments"} if args[0]=="start" else {"complete","partial"}
             s.update(exit_code=proc.returncode,status=m["status"] if proc.returncode==0 and m["status"] in allowed else "failed")
         except Exception:
             s.update(status="failed",error="Execution failed; inspect server logs")
-        save(p/"state.json",s)
+        with self.lock:
+            self.publish_state(p, s)
+            if s["status"] == "awaiting_judgments" and m.get("listing_rows") == 0:
+                try:
+                    self.enqueue(p.name, "finalize", [], notion_revision=s.get("notion_revision"))
+                except (OSError, ValueError):
+                    logging.getLogger("job-search").warning("Empty result finalization requires continuation")
 
     def outputs(self,run_id,final=False):
         p = self.path(run_id)
