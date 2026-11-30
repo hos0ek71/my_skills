@@ -36,6 +36,10 @@ def test_mobile_view_and_recovery(preview):
         page.locator('#memo').fill('입력 유지 테스트');page.wait_for_function("document.getElementById('draftStatus').textContent.includes('임시 기록 저장됨')")
         page.goto("about:blank");page.set_content(html);page.get_by_role('button',name='가슴 · PUSH A').click();page.wait_for_selector('#exercises input');assert a.input_value()=='52.5' and b.input_value()=='47' and page.locator('#memo').input_value()=='입력 유지 테스트'
         for i in [2,3]:page.get_by_label(f'바벨 인클라인 벤치프레스 {i}세트 중량',exact=True).fill('52.5')
-        card.get_by_role('checkbox').check();page.locator('#prepare').click();page.locator('#commit').wait_for(state='visible');page.locator('#commit').click();page.wait_for_function("document.getElementById('saveStatus').textContent.includes('테스트 사본 저장 및 재검증 완료')")
+        card.get_by_role('checkbox').check()
+        page.locator('#prepare').click()
+        page.locator('#commit').click()
+        page.get_by_role('heading', name='저장 완료').wait_for()
+        page.get_by_text('테스트 사본 저장 및 재검증 완료', exact=False).wait_for()
         assert a.input_value()=='52.5'
         browser.close()

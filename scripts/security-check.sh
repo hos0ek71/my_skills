@@ -141,7 +141,7 @@ fi
 printf '%s\n' '[4/7] 의존성 취약점 검사'
 if [[ $mode == --quick || $mode == --history ]]; then skip 'dependencies and license inventory'; else
     tool 'pip-audit Job Search' pip-audit -r job-serch/mcp_server/requirements.txt
-    tool 'pip-audit Workout' pip-audit -r workout-mcp/requirements.txt
+    tool 'pip-audit Workout and browser tests' pip-audit -r workout-mcp/requirements.txt -r workout-mcp/requirements-test.txt
     tool 'pip-audit document plugins' pip-audit -r plugins/requirements.txt
     tool 'Installed Python license metadata' pip-licenses --partial-match --fail-on=UNKNOWN --format=json
 fi

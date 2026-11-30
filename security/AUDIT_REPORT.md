@@ -17,7 +17,7 @@
 
 ## 수정 후 검증
 
-- Python 단위·통합 테스트 234개를 통과했다. Job Search 175개에는 stdio, 인증된 HTTP, 평가 재개와 SQLite·CSV 계약이 포함된다. 운동 앱 32개는 로컬 PostgreSQL을 사용해 계정 A/B와 확인 토큰을 검증했다. 두 플러그인 테스트 25개는 합성 자료를 사용했다. 개인정보 게이트 테스트 2개, Node.js 런처 메시지 테스트 2개도 통과했다.
-- 로컬 기본·quick 검사를 통과했다. Bandit 중간 이상, pip-audit, zizmor 기본 수준과 ShellCheck에서 수정 후 차단 항목이 없었다. Semgrep 로컬 규칙과 Cisco MCP Scanner의 오프라인 YARA 도구 설명 검사도 실행했다.
+- Python 단위·통합 테스트 234개를 통과했다. Job Search 175개에는 stdio, 인증된 HTTP, 평가 재개와 SQLite·CSV 계약이 포함된다. 운동 앱 32개는 로컬 PostgreSQL을 사용해 계정 A/B와 확인 토큰을 검증했다. 두 플러그인 테스트 25개는 합성 자료를 사용했다. 별도 Chromium 브라우저 테스트 1개에서 운동 앱의 초안 복원과 확인 저장을 검증했다. 격리된 사본에서 `start.sh --test`로 MCP와 하네스 테스트 93개도 실행했다. 개인정보 게이트 테스트 2개, Node.js 런처 메시지 테스트 2개도 통과했다.
+- 로컬 기본·quick 검사를 통과했다. Bandit 중간 이상, pip-audit, zizmor 중간 이상과 ShellCheck에서 수정 후 차단 항목이 없었다. Semgrep 로컬 규칙과 Cisco MCP Scanner의 오프라인 YARA 도구 설명 검사도 실행했다.
 - TruffleHog 파일과 이력 모드에서 각각 URI 결과가 나왔다. 합성 SSRF 방어 테스트에서 쓰는 예약 예시 도메인 URI로 판별했다. 예외로 숨기지 않았으므로 전체·이력 모드의 종료 코드는 1이다.
 - 운영 없이 검증할 수 있는 테스트만 실행했다. 실제 Tunnel 제어 평면 연결, Clerk 로그인 및 실서비스 Neon RBAC는 검증하지 않았다.
