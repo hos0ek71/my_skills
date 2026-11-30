@@ -45,7 +45,7 @@ jobs:
           assert len(TOOLS)==17
           inbox=next(t for t in TOOLS if t.name=="begin_inbox_pipeline")
           assert set(inbox.inputSchema["required"])=={"applied","notion_scope"}
-          assert set(inbox.inputSchema["properties"])=={"applied","notion_scope","wait_seconds"}
+          assert set(inbox.inputSchema["properties"])=={"applied","notion_scope","wait_seconds","mode"}
           assert {t.name for t in TOOLS} >= {"inspect_input_folder","replay_pipeline"}
           local=next(t for t in TOOLS if t.name=="begin_local_pipeline")
           assert set(local.inputSchema["required"])=={"batch_id","applied","notion_scope"}

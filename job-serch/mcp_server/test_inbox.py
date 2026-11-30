@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from runner import Runner, UploadError
+from runner import Runner, UploadError, save
 
 
 class InboxTest(unittest.TestCase):
@@ -64,6 +64,83 @@ class InboxTest(unittest.TestCase):
                 self.runner.begin_inbox([], self.scope, 0)
         self.assertEqual(caught.exception.code, "INBOX_AMBIGUOUS")
 
+    def mark(self, result, status):
+        run = self.runner.path(result["run_id"])
+        state = self.runner.state(run)
+        save(run / "state.json", {**state, "status": status})
+
+    def test_scan_rejects_folder_changes_after_one_page_has_been_read(self):
+        first = self.put("1.html")
+        self.put("2.html", b"<html>other</html>")
+        from runner import read_regular
+
+        def mutate_first(name, *args, **kwargs):
+            data = read_regular(name, *args, **kwargs)
+            if name == "2.html":
+                first.write_bytes(b"<html>changed during the scan</html>")
+            return data
+
+        with patch("runner.read_regular", side_effect=mutate_first):
+            with self.assertRaises(UploadError) as caught:
+                self.runner.inbox_status()
+        self.assertEqual(caught.exception.code, "INBOX_UNSETTLED")
+
+    def test_default_snapshot_keeps_all_pages_when_one_changes(self):
+        names = ["1.html", "2.html", "3.html", "4.html", "5.html"]
+        for name in names:
+            self.put(name, f"<html>{name}</html>".encode())
+        with patch.object(self.runner.pool, "submit") as submit:
+            first = self.runner.begin_inbox([], self.scope, 0)
+            self.mark(first, "complete")
+            self.put("3.html", b"<html>changed</html>")
+            selection = self.runner.inbox_status()
+            self.assertEqual((selection["new_files"], selection["selected_files"]), (1, 5))
+            result = self.runner.begin_inbox([], self.scope, 0)
+            self.assertEqual([file["original_name"] for file in result["files"]], names)
+            self.assertEqual(result["inbox_mode"], "full")
+            self.assertNotEqual(result["run_id"], first["run_id"])
+            self.assertEqual(self.runner.begin_inbox([], self.scope, 0)["run_id"], result["run_id"])
+            self.assertEqual(submit.call_count, 2)
+
+    def test_incremental_ignores_only_completed_inputs(self):
+        self.put("completed.html", b"<html>completed</html>")
+        failed = self.put("failed.html", b"<html>failed</html>")
+        partial = self.put("partial.html", b"<html>partial</html>")
+        with patch.object(self.runner.pool, "submit"):
+            for path, status in ((failed, "failed"), (partial, "partial")):
+                record = self.runner.store_inputs([(path.name, path.read_bytes())], [], self.scope, input_mode="inbox")
+                self.mark(record, status)
+            completed = self.inbox / "completed.html"
+            record = self.runner.store_inputs([(completed.name, completed.read_bytes())], [], self.scope, input_mode="inbox")
+            self.mark(record, "complete")
+            selection = self.runner.inbox_status(mode="incremental")
+            self.assertEqual((selection["status"], selection["selected_files"]), ("new", 2))
+            result = self.runner.begin_inbox([], self.scope, 0, mode="incremental")
+            self.assertEqual([file["original_name"] for file in result["files"]], ["failed.html", "partial.html"])
+            self.assertEqual(result["inbox_mode"], "incremental")
+            self.assertEqual(self.runner.begin_inbox([], self.scope, 0, mode="incremental")["run_id"], result["run_id"])
+
+    def test_same_failed_snapshot_can_be_recovered_without_requeuing(self):
+        self.put("a.html")
+        with patch.object(self.runner.pool, "submit") as submit:
+            first = self.runner.begin_inbox([], self.scope, 0)
+            self.mark(first, "failed")
+            inspected = self.runner.inbox_status()
+            self.assertEqual((inspected["status"], inspected["run_status"]), ("existing", "failed"))
+            self.assertEqual(self.runner.begin_inbox([], self.scope, 0)["run_id"], first["run_id"])
+            submit.assert_called_once()
+
+    def test_full_snapshot_changes_when_only_a_page_is_removed(self):
+        self.put("keep.html")
+        removed = self.put("removed.html", b"<html>removed</html>")
+        with patch.object(self.runner.pool, "submit"):
+            first = self.runner.begin_inbox([], self.scope, 0)
+            self.mark(first, "complete")
+            removed.unlink()
+            result = self.runner.begin_inbox([], self.scope, 0)
+            self.assertNotEqual(result["run_id"], first["run_id"])
+            self.assertEqual([file["original_name"] for file in result["files"]], ["keep.html"])
+
     def test_replay_preserves_parent_and_rejects_tampering(self):
         self.put("a.html")
         with patch.object(self.runner.pool, "submit"):
@@ -71,7 +148,6 @@ class InboxTest(unittest.TestCase):
             run = self.runner.path(first["run_id"])
             state = self.runner.state(run)
             state["status"] = "failed"
-            from runner import save
             save(run / "state.json", state)
             saved = (run / "state.json").read_bytes()
             child = self.runner.replay(first["run_id"], 0)

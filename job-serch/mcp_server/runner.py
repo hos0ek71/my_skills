@@ -286,7 +286,7 @@ class Runner:
                 "file_host_policy_version": 2,
                 "network_verified": False, "deployment": "single-tenant prototype",
                 "upload_protocol": "file-object-v2", "diagnostics_version": 9,
-                "inbox_protocol": "local-inbox-v1" if self.inbox else None,
+                "inbox_protocol": "local-inbox-v2" if self.inbox else None,
                 "local_staging_protocol": "local-snapshot-v1",
                 "local_staging_supported": True,
                 "python_version": sys.version.split()[0], "python_supported": sys.version_info >= (3, 10),
@@ -457,6 +457,7 @@ class Runner:
             if len(filenames) > MAX_FILES:
                 raise UploadError("INBOX_FILE_LIMIT", "The inbox contains more than 30 HTML files.")
             files = {}
+            observed = {}
             total = 0
             for name in filenames:
                 try:
@@ -470,63 +471,79 @@ class Runner:
                 except (StageError, OSError):
                     raise UploadError("INBOX_UNSAFE_FILE", "Check HTML ownership, links, format and size.", filename=name) from None
                 total += len(data)
+                observed[name] = stamp(before)
                 files.setdefault(sha(data), (name, data))
             pending = (".part", ".download", ".crdownload", ".tmp")
-            if any(name.lower().endswith(pending) for name in entries) or sorted(os.listdir(fd)) != entries:
+            if (any(name.lower().endswith(pending) for name in entries)
+                    or sorted(os.listdir(fd)) != entries
+                    or any(stamp(os.stat(name, dir_fd=fd, follow_symlinks=False)) != initial
+                           for name, initial in observed.items())):
                 raise UploadError("INBOX_UNSETTLED", "Wait for active downloads and file saves to finish.")
             return files
         except FileNotFoundError:
             if fd is None:
                 raise UploadError("INBOX_NOT_FOUND", "Create the dedicated inbox with mode 0700 on the Mac.") from None
-            raise
+            raise UploadError("INBOX_UNSETTLED", "An input was removed during the scan.") from None
         except OSError:
             raise UploadError("INBOX_UNSAFE_DIRECTORY", "The dedicated inbox could not be opened safely.") from None
         finally:
             if fd is not None:
                 os.close(fd)
 
-    def inbox_selection(self, files):
+    def inbox_selection(self, files, mode):
+        if mode not in ("full", "incremental"):
+            raise UploadError("INVALID_INBOX_MODE", "Choose full or incremental.")
         if not files:
-            return "empty", {}, None
-        history = [(p, self.state(p)) for p in self.run_paths()]
-        history = [(p, s) for p, s in history if s.get("input_mode") == "inbox" and s.get("files")]
-        history.sort(key=lambda pair: (pair[0] / "state.json").stat().st_mtime_ns, reverse=True)
-        seen = {f["sha256"] for _, state in history for f in state["files"]}
-        new = {key: value for key, value in files.items() if key not in seen}
-        pending = [(p, state) for p, state in history
-                   if state["status"] in {"queued", "running", "uploaded", "awaiting_judgments"}
-                   and any(f["sha256"] in files for f in state["files"])]
-        if len(pending) > 1 or (pending and new):
-            raise UploadError("INBOX_AMBIGUOUS", "The inbox matches unfinished work and another input set.",
-                              run_ids=[p.name for p, _ in pending], new_files=len(new))
-        if new:
-            return "new", new, None
-        if pending:
-            return "existing", {}, pending[0][0].name
-        # A fresh chat can recover one run if the inbox still matches its inputs.
-        for p, state in history:
-            if set(files) == {f["sha256"] for f in state["files"]}:
-                return "existing", {}, p.name
-        return "already_processed", {}, None
+            return "empty", {}, None, 0
 
-    def inbox_status(self):
+        history = []
+        for path in self.run_paths():
+            state = self.state(path)
+            if state.get("input_mode") == "inbox" and state.get("files"):
+                history.append((path, state, {file["sha256"] for file in state["files"]}))
+        history.sort(key=lambda record: (record[0] / "state.json").stat().st_mtime_ns, reverse=True)
+
+        completed = set().union(*(keys for _, state, keys in history if state["status"] == "complete"))
+        unseen = {key: value for key, value in files.items() if key not in completed}
+        selected = files if mode == "full" else unseen
+        if not selected:
+            return "already_processed", {}, None, 0
+
+        keys = set(selected)
+        pending = [(path, saved_keys) for path, state, saved_keys in history
+                   if state["status"] in {"queued", "running", "uploaded", "awaiting_judgments"}
+                   and keys & saved_keys]
+        if len(pending) > 1 or (pending and pending[0][1] != keys):
+            raise UploadError("INBOX_AMBIGUOUS", "The selected inputs overlap a different unfinished run.",
+                              run_ids=[path.name for path, _ in pending], new_files=len(unseen),
+                              selected_files=len(selected), mode=mode)
+        if pending:
+            return "existing", selected, pending[0][0].name, len(unseen)
+        for path, _, saved_keys in history:
+            if keys == saved_keys:
+                return "existing", selected, path.name, len(unseen)
+        return "new", selected, None, len(unseen)
+
+    def inbox_status(self, *, mode="full"):
         with self.lock:
             files = self.scan_inbox()
-            status, new, run_id = self.inbox_selection(files)
-            result = {"status": status, "unique_files": len(files), "new_files": len(new)}
+            status, selected, run_id, new_count = self.inbox_selection(files, mode)
+            result = {"status": status, "mode": mode, "unique_files": len(files),
+                      "new_files": new_count, "selected_files": len(selected)}
             if run_id:
                 result.update(run_id=run_id, run_status=self.state(self.path(run_id))["status"])
             return result
 
-    def begin_inbox(self, applied, scope, wait_seconds=8):
+    def begin_inbox(self, applied, scope, wait_seconds=8, *, mode="full"):
         self.check_wait(wait_seconds)
         self.validate_scope(applied, scope)
         with self.lock:
-            status, new, run_id = self.inbox_selection(self.scan_inbox())
+            status, selected, run_id, _ = self.inbox_selection(self.scan_inbox(), mode)
             if status == "new":
-                run_id = self.store_inputs(new.values(), applied, scope, input_mode="inbox")["run_id"]
+                run_id = self.store_inputs(selected.values(), applied, scope, input_mode="inbox",
+                                           inbox_mode=mode)["run_id"]
             if run_id is None:
-                return {"status": status}
+                return {"status": status, "mode": mode}
             state = self.state(self.path(run_id))
             expected = sha(json.dumps(applied, ensure_ascii=False).encode("utf-8"))
             if state["scope"] != scope or state["applied_sha256"] != expected:
@@ -582,8 +599,9 @@ class Runner:
                     break
             else:
                 provenance = {"parent_run": run_id, "replay_revision": revision}
-                if "input_mode" in state:
-                    provenance["input_mode"] = state["input_mode"]
+                for field in ("input_mode", "inbox_mode"):
+                    if field in state:
+                        provenance[field] = state[field]
                 child_id = self.store_inputs(snapshot, applied, scope, **provenance)["run_id"]
         return self.advance(child_id, wait_seconds=wait_seconds)
 

@@ -8,18 +8,18 @@ description: "맥의 전용 폴더, staged batch 또는 첨부 HTML을 Notion �
 ## 입력 선택
 
 1. 기존 Run이 명시되면 `advance_pipeline(run_id)`로 이어간다. Run ID를 잃어버렸으면 `inspect_input_folder`에서 일치하는 Run을 확인하거나 `list_runs`에서 대조한다. 일치하는 대상이 모호하면 사용자에게 확인한다.
-2. 첨부 또는 staged batch가 명시되지 않으면 `inspect_input_folder()`를 호출한다. `existing`은 반환된 Run을 이어간다. `new`는 Notion 조회 후 `begin_inbox_pipeline(applied, notion_scope)`을 호출한다. `empty`, `already_processed`, 진행 중인 파일 저장, 폴더 접근 문제는 구체적으로 안내한다. 전용 폴더의 경로는 MCP 인수로 전달하지 않는다.
+2. 첨부 또는 staged batch가 명시되지 않으면 `inspect_input_folder()`를 호출한다. 기본 모드 `full`은 현재 폴더 전체다. 사용자가 신규 파일만 분석하라고 명시한 경우에만 조회와 시작 두 호출 모두에 `mode=incremental`을 전달한다. 선택된 수는 `selected_files`로 확인한다. `existing`은 반환된 Run을 이어간다. `new`는 Notion 조회 후 같은 모드로 `begin_inbox_pipeline(applied, notion_scope)`을 호출한다. `empty`, `already_processed`, 진행 중인 파일 저장, 폴더 접근 문제는 구체적으로 안내한다. 전용 폴더의 경로는 MCP 인수로 전달하지 않는다.
 3. 실제 첨부가 있는 경우 `begin_pipeline(files, applied, notion_scope)`을 사용한다. 호스트가 제공한 file_id와 download_url이 필요하다. 오류가 나면 정확한 오류를 안내하고 전용 폴더 또는 사용자가 명시한 staged batch 방식을 사용한다. staged batch는 `begin_local_pipeline(batch_id, applied, notion_scope)`으로 시작한다.
-4. 도구가 오래된 경우 `health_check`로 버전과 가용 기능을 확인한다. v8에는 staged batch와 첨부 기능이 있다. v9에는 `inspect_input_folder`, `begin_inbox_pipeline`, `replay_pipeline`이 있다. 스킬 파일을 읽었다는 사실은 Mac 접근 또는 도구 설치를 증명하지 않는다.
+4. 도구가 오래된 경우 `health_check`로 버전과 가용 기능을 확인한다. v8에는 staged batch와 첨부 기능이 있다. v9에는 `inspect_input_folder`, `begin_inbox_pipeline`, `replay_pipeline`이 있다. `health_check.inbox_protocol=local-inbox-v2`에서 전체 스냅샷 기본 동작을 확인한다. `local-inbox-v1`에서 전체 분석이 필요하면 도구를 갱신하거나 명시적 staged batch 또는 첨부를 사용한다. 스킬 파일을 읽었다는 사실은 Mac 접근 또는 도구 설치를 증명하지 않는다.
 
 ## Notion 조회
 
 조회 전 세 데이터 소스의 스키마와 저장된 view를 읽는다. 전체 범위를 포함하는 view가 있으면 `mode=view`에서 `has_more=false`까지 조회한다. 적합한 view가 없을 때는 rows 모드를 사용하며, 전체 범위를 검증할 수 없는 상황에서는 실행을 멈춘다.
 
 - 지원 회사 `collection://00000000-0000-4000-8000-000000000101`의 전체 회사 이름을 `applied` 문자열 배열에 넣는다.
-- 사용자 컨텍스트 `collection://00000000-0000-4000-8000-000000000102`에서 취업 기준, 희망 근무환경, 기본 프로필, 학력·교육, 확인 필요를 읽는다. 통근 정보가 해당 행에 있으면 그 출처를 포함한다.
+- 사용자 컨텍스트 `collection://00000000-0000-4000-8000-000000000102`의 전체 행을 조회한다. 그중 취업 기준, 희망 근무환경, 기본 프로필, 학력·교육, 확인 필요 영역의 행을 평가 기준으로 읽고 센다. 통근 정보가 해당 행에 있으면 출처를 포함한다. 프로젝트 근거는 별도 데이터 소스에서 읽는다.
 - 프로젝트 `collection://00000000-0000-4000-8000-000000000103`의 전체 요건 대조 근거를 읽는다.
-- 실제 조회 건수로 `지원목록 N/N · 취업 기준 N/N · 프로젝트 N/N`을 구성한다. 지원목록 수는 배열 길이와 같아야 한다. 권한, 조회 한도, 누락 또는 잘림 때문에 필요한 자료가 없으면 이유를 설명한다. Notion 원문은 MCP에 전달하지 않으며 근거에 필요한 출처만 남긴다.
+- 실제 조회 건수로 `지원목록 N/N · 사용자 컨텍스트 N/N · 취업 기준 N/N · 프로젝트 N/N`을 구성한다. 사용자 컨텍스트에는 전체 조회 수를, 취업 기준에는 위 5개 영역에 해당하는 행의 수를 기록한다. 지원목록 수는 배열 길이와 같아야 한다. 권한, 조회 한도, 누락 또는 잘림 때문에 필요한 자료가 없으면 이유를 설명한다. Notion 원문은 MCP에 전달하지 않으며 근거에 필요한 출처만 남긴다.
 
 ## 수집, 평가와 전달
 

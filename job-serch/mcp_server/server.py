@@ -20,6 +20,7 @@ ID = {"type":"string","pattern":"^[0-9a-f]{32}$"}
 STR = {"type":"string"}
 INT = {"type":"integer","minimum":0}
 BOOL = {"type":"boolean"}
+INBOX_MODE = {"type": "string", "enum": ["full", "incremental"], "default": "full"}
 
 def tool(name, description, props, required, read_only=False, meta=None):
     return types.Tool(name=name,description=description,
@@ -29,8 +30,8 @@ def tool(name, description, props, required, read_only=False, meta=None):
         _meta=meta)
 
 TOOLS = [
-    tool("inspect_input_folder", "Inspect the dedicated Mac HTML inbox and find an existing run or new inputs. Takes no path.", {}, [], True),
-    tool("begin_inbox_pipeline", "Snapshot new HTML in the dedicated Mac inbox and start the verified pipeline using actual Notion counts. No path, URL, or Batch ID. Reuses a matching run.", {"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["applied","notion_scope"]),
+    tool("inspect_input_folder", "Inspect the dedicated Mac HTML inbox. Full snapshot by default; use incremental only on explicit request. Takes no path.", {"mode": INBOX_MODE}, [], True),
+    tool("begin_inbox_pipeline", "Snapshot all current HTML by default and start the verified pipeline using actual Notion counts. Incremental selects files without a completed run. No path, URL, or Batch ID.", {"applied":{"type":"array","items":STR},"notion_scope":STR,"mode": INBOX_MODE, "wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["applied","notion_scope"]),
     tool("replay_pipeline", "Create or resume a linked run after a failure using the preserved verified HTML. Optionally provide fresh Notion names and counts together.", {"run_id":ID,"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["run_id"]),
     tool("begin_local_pipeline","Run an operator-staged local HTML snapshot by batch ID. No URL or filesystem path accepted. Obtain the batch ID from the user after stage_inputs.py; continue with advance_pipeline.",{"batch_id":ID,"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["batch_id","applied","notion_scope"]),
     tool("begin_pipeline","Upload authorized attached HTML and immediately queue build/collect/pack. Continue with advance_pipeline until review or delivery.",{"files":{"type":"array","items":FILE,"minItems":1,"maxItems":30},"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}},["files","applied","notion_scope"],meta={"openai/fileParams":["files"]}),
@@ -60,9 +61,10 @@ async def list_tools():
 
 def call(name,a):
     if name == "inspect_input_folder":
-        return runner.inbox_status()
+        return runner.inbox_status(mode=a.get("mode", "full"))
     if name == "begin_inbox_pipeline":
-        return runner.begin_inbox(a["applied"], a["notion_scope"], a.get("wait_seconds", 8))
+        return runner.begin_inbox(a["applied"], a["notion_scope"], a.get("wait_seconds", 8),
+                                  mode=a.get("mode", "full"))
     if name == "replay_pipeline":
         return runner.replay(a["run_id"], a.get("wait_seconds", 8),
                              applied=a.get("applied"), scope=a.get("notion_scope"))

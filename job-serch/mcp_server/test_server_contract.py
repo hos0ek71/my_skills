@@ -28,8 +28,10 @@ class ServerContractTest(unittest.TestCase):
                                      {"applied", "notion_scope"})
                     health = await session.call_tool("health_check", {})
                     self.assertEqual(json.loads(health.content[0].text)["diagnostics_version"], 9)
-                    empty = await session.call_tool("inspect_input_folder", {})
+                    self.assertEqual(tools["begin_inbox_pipeline"].inputSchema["properties"]["mode"]["default"], "full")
+                    empty = await session.call_tool("inspect_input_folder", {"mode": "incremental"})
                     self.assertEqual(json.loads(empty.content[0].text)["status"], "empty")
+                    self.assertEqual(json.loads(empty.content[0].text)["mode"], "incremental")
                     rejected = await session.call_tool("inspect_input_folder", {"path": str(inbox.parent)})
                     self.assertTrue(rejected.isError)
 
