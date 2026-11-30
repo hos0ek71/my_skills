@@ -42,6 +42,19 @@ jobs:
           assert sample["rows_omitted"] == 0 and len(sample["csv_sha256"]) == 2
           assert sample["storage"]["checkpoint_rows"] == 10
           PYCODE
+      - name: Compare existing and leased evaluation CSV contracts
+        run: |
+          python job-serch/benchmarks/evaluation.py --rows 10 --mode legacy > "$RUNNER_TEMP/legacy-review.json"
+          python job-serch/benchmarks/evaluation.py --rows 10 --mode leased > "$RUNNER_TEMP/leased-review.json"
+          python - "$RUNNER_TEMP/legacy-review.json" "$RUNNER_TEMP/leased-review.json" <<'PYCODE'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              legacy = json.load(f)
+          with open(sys.argv[2], encoding="utf-8") as f:
+              leased = json.load(f)
+          assert legacy["omitted_rows"] == leased["omitted_rows"] == 0
+          assert len(leased["csv_sha256"]) == 2 and legacy["csv_sha256"] == leased["csv_sha256"]
+          PYCODE
       - name: Verify packaged execution scripts match canonical source
         run: |
           for script in harness/run.py html-job-list-to-csv/scripts/extract.py new-job-list-csv/scripts/build.py rank-companies/scripts/{build_outputs,collect_postings,pack_batches,safe_http,score,collection_profile,collection_store}.py; do
@@ -53,7 +66,7 @@ jobs:
           cd job-serch/mcp_server
           python - <<'PY'
           from server import TOOLS
-          assert len(TOOLS)==17
+          assert len(TOOLS)==22
           inbox=next(t for t in TOOLS if t.name=="begin_inbox_pipeline")
           assert set(inbox.inputSchema["required"])=={"applied","notion_scope"}
           assert set(inbox.inputSchema["properties"])=={"applied","notion_scope","wait_seconds","mode","prepare_only","notion_revision"}

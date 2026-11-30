@@ -23,11 +23,19 @@ class ServerContractTest(unittest.TestCase):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     tools = {t.name: t for t in (await session.list_tools()).tools}
-                    self.assertEqual(len(tools), 17)
+                    self.assertEqual(len(tools), 22)
                     self.assertEqual(set(tools["begin_inbox_pipeline"].inputSchema["required"]),
                                      {"applied", "notion_scope"})
+                    self.assertFalse(tools["get_next_review_batch"].annotations.readOnlyHint)
+                    dashboard = tools["get_review_progress"].meta["ui"]["resourceUri"]
+                    view = await session.read_resource(dashboard)
+                    self.assertEqual(view.contents[0].mimeType, "text/html;profile=mcp-app")
+                    self.assertIn("get_review_progress", view.contents[0].text)
+                    contract = await session.call_tool("get_judgment_schema", {})
+                    sample = json.loads(contract.content[0].text)
+                    self.assertEqual(sample["schema"], tools["submit_review_batch"].inputSchema["properties"]["judgments"]["items"])
                     health = await session.call_tool("health_check", {})
-                    self.assertEqual(json.loads(health.content[0].text)["diagnostics_version"], 10)
+                    self.assertEqual(json.loads(health.content[0].text)["diagnostics_version"], 11)
                     self.assertEqual(tools["begin_inbox_pipeline"].inputSchema["properties"]["mode"]["default"], "full")
                     empty = await session.call_tool("inspect_input_folder", {"mode": "incremental"})
                     self.assertEqual(json.loads(empty.content[0].text)["status"], "empty")

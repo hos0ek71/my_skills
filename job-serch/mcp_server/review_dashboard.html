@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>채용공고 평가 진행률</title>
+<style>
+:root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+body { margin: 0; padding: 16px; color: CanvasText; background: Canvas; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+h1 { font-size: 1.15rem; margin: 0; } p { margin: .5rem 0; }
+button { font: inherit; padding: .3rem .65rem; border: 1px solid GrayText; border-radius: .4rem; background: Canvas; color: CanvasText; }
+dl { display: grid; grid-template-columns: minmax(9rem,1fr) 2fr; gap: .35rem 1rem; margin: .7rem 0; font-size: .9rem; }
+dd { margin: 0; overflow-wrap: anywhere; } progress { width: 100%; accent-color: #347a63; }
+small { color: GrayText; }
+@media (max-width: 350px) { dl { grid-template-columns: 1fr 1fr; gap: .3rem; } }
+</style>
+<main>
+<header><h1>채용공고 평가 진행률</h1><button id="refresh" disabled>새로고침</button></header>
+<p id="state" role="status">호스트 연결 대기 중</p>
+<progress id="meter" aria-label="판정 저장 진행률" hidden></progress>
+<dl id="counts"></dl>
+<small id="status"></small>
+</main>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const pending = new Map();
+let nextId = 0;
+let run = null;
+let busy = false;
+let terminal = false;
+let timer = null;
+const send = (data) => parent.postMessage({jsonrpc:'2.0', ...data}, '*');
+function request(method, params) {
+  const id = ++nextId;
+  return new Promise((resolve, reject) => {
+    const expiry = setTimeout(() => { pending.delete(id); reject(new Error('timeout')); }, 12000);
+    pending.set(id, {resolve, reject, expiry});
+    send({id, method, params});
+  });
+}
+function render(payload) {
+  const data = payload?.structuredContent;
+  if (!data || data.run_id !== run) return;
+  const stages = data.stages || {};
+  const names = {review_pending:'평가 준비 중',review_ready:'평가 활성화 대기',reviewing:'배치 배정됨',
+    review_waiting_client:'다음 배치 대기',review_retry_pending:'오류 행 재평가 대기',review_paused:'평가 중지',
+    review_completed:'판정 저장 완료',finalizing:'CSV 생성 중',finalization_failed:'CSV 생성 실패',complete:'완료',partial:'부분 완료'};
+  const step = {pending:'대기',verified:'검증 완료',running:'실행 중',failed:'실패'};
+  const missing = '—';
+  $('state').textContent = names[data.state] || '상태 확인 필요';
+  $('meter').hidden = !data.total;
+  $('meter').max = data.total || 1;
+  $('meter').value = data.saved || 0;
+  const counts = data.counts || {};
+  const source = data.collection;
+  const rows = [
+    ['HTML 분석', step[stages.build?.status] || missing],
+    ['상세 수집', source ? source.processed + ' / ' + source.total : step[stages.collect?.status] || missing],
+    ['저장 / 전체', data.total != null ? data.saved + ' / ' + data.total : missing],
+    ['미평가 · 배정됨', data.remaining != null ? data.remaining + ' · ' + (counts.leased || 0) : missing],
+    ['검증 오류 · 재배정', data.validation_failures != null ? data.validation_failures + ' · ' + data.retried_assignments : missing],
+    ['검증 · 자료 부족', data.activated ? (counts.validated || 0) + ' · ' + (counts.unavailable_reviewed || 0) : missing],
+    ['재평가 대기 · 중지', data.activated ? (counts.retry_required || 0) + ' · ' + (counts.paused || 0) : missing],
+    ['현재 평가 배치', data.current_batch || missing],
+    ['이미지 판독', data.image ? (data.image.reviewed || 0) + ' / ' + (data.image.total || 0) : missing],
+    ['마지막 저장', data.last_saved_at ? new Date(data.last_saved_at*1000).toLocaleString('ko-KR') : missing],
+    ['평가 상태', data.stalled ? '후속 작업 대기' : (names[data.state] || missing)],
+    ['이벤트 구독', [data.review_subscription_active && '평가 시작', data.continuation_subscription_active && '평가 재개'].filter(Boolean).join(' · ') || '없음'],
+    ['CSV', data.csv_available ? '다운로드 가능' : step[stages.outputs?.status] || missing],
+  ];
+  const elements = rows.flatMap(([label, value]) => {
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = label;
+    dd.textContent = value;
+    return [dt, dd];
+  });
+  $('counts').replaceChildren(...elements);
+  terminal = ['complete','partial','failed'].includes(data.run_status);
+  $('status').textContent = '';
+}
+async function refresh() {
+  if (!run || busy) return;
+  busy = true;
+  try { render(await request('tools/call', {name:'get_review_progress', arguments:{run_id:run}})); }
+  catch (_) { $('status').textContent = '호스트의 상태 조회를 기다리는 중입니다.'; }
+  finally { busy = false; }
+}
+window.addEventListener('message', (event) => {
+  if (event.source !== parent || event.data?.jsonrpc !== '2.0') return;
+  const message = event.data;
+  if (pending.has(message.id) && ('result' in message || 'error' in message)) {
+    const call = pending.get(message.id);
+    pending.delete(message.id);
+    clearTimeout(call.expiry);
+    if (message.error) call.reject(new Error('host request failed'));
+    else call.resolve(message.result);
+  } else if (message.method === 'ui/notifications/tool-input') {
+    const candidate = message.params?.arguments?.run_id;
+    if (typeof candidate === 'string' && /^[0-9a-f]{32}$/.test(candidate) && !run) {
+      run = candidate;
+      $('refresh').disabled = false;
+    }
+  } else if (message.method === 'ui/notifications/tool-result') {
+    render(message.params);
+  } else if (message.method === 'ui/resource-teardown') {
+    clearInterval(timer);
+    if ('id' in message) send({id:message.id, result:{}});
+  } else if (message.method === 'ping' && 'id' in message) {
+    send({id:message.id, result:{}});
+  }
+});
+$('refresh').addEventListener('click', refresh);
+if (parent !== window) {
+  request('ui/initialize', {protocolVersion:'2026-01-26', appInfo:{name:'Job Search Review',version:'1.0.0'}, appCapabilities:{}})
+    .then(() => {
+      send({method:'ui/notifications/initialized'});
+      timer = setInterval(() => { if (!terminal && !document.hidden) refresh(); }, 30000);
+      new ResizeObserver(() => send({method:'ui/notifications/size-changed',
+        params:{width:innerWidth,height:document.body.scrollHeight}})).observe(document.body);
+    })
+    .catch(() => { $('state').textContent = '이 호스트에서 대시보드를 연결할 수 없습니다.'; });
+}
+</script>
+</html>
