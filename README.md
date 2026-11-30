@@ -208,3 +208,7 @@ v10에서 도입한 Events는 인증된 Streamable HTTP 연결에 Work 이벤트
 - [ChatGPT 호환성 점검](CHATGPT_PORTING_REPORT.md)
 - [ChatGPT 채용공고 검색 스킬](plugins/chatgpt-job-search/skills/job-search/SKILL.md)
 - [OpenAI Secure MCP Tunnels](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+## 보안 검사
+
+`./scripts/security-check.sh`로 추적 파일, 개인정보, Python 의존성, Actions 및 MCP 계약을 검사할 수 있다. 운영 설정 이전과 공개 전 확인 항목은 [보안 검사 가이드](security/REMEDIATION.md)와 [공개 체크리스트](security/PUBLIC_RELEASE_CHECKLIST.md)를 확인한다.
