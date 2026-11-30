@@ -19,11 +19,11 @@ flowchart LR
 
 | 모듈 | 책임 |
 |---|---|
-| [`mcp_server/server.py`](../job-serch/mcp_server/server.py) | Python MCP SDK 도구·리소스 정의, 입력 계약과 요청 라우팅. stdio와 별도 Streamable HTTP 진입점이 있다. Work 이벤트는 인증된 HTTP 프로필에서 사용한다. |
+| [`mcp_server/server.py`](../job-serch/mcp_server/server.py) | Python MCP SDK 도구·리소스 정의, 입력 계약과 요청 라우팅. stdio와 별도 Streamable HTTP 진입점이 있다. HTTP 프로필은 설정된 인증을 요구한다. 인증된 `get_notion_sources`가 설정에서 확인한 UUID를 반환하며 Work 이벤트는 인증된 HTTP 프로필에서 사용한다. |
 | [`runner.py`](../job-serch/mcp_server/runner.py), [`harness/run.py`](../job-serch/harness/run.py) | 입력 검증·저장, 실행 및 재개, 단계별 manifest·해시와 산출물 검증. 하네스는 원본 추출·수집·배치·출력 스크립트를 호출한다. |
 | [`review_flow.py`](../job-serch/mcp_server/review_flow.py), [`review.py`](../job-serch/mcp_server/review.py), [`events.py`](../job-serch/mcp_server/events.py) | 평가 기준 지문, 임대·판정 체크포인트·진행률, 승인된 이벤트 구독과 전송을 담당한다. 평가 완료 후 하네스가 Outputs를 검증한다. |
 | [`launcher.html`](../job-serch/mcp_server/launcher.html), [`review_dashboard.html`](../job-serch/mcp_server/review_dashboard.html) | MCP Apps의 시작 UI와 진행률 UI. 선택된 호스트에 사용자 시작 의사를 전달하고 도구 상태를 표시한다. |
-| [`start.sh`](../start.sh), [`start_mcp.py`](../job-serch/mcp_server/start_mcp.py) | Bash 진입점이 Python 런처로 위임한다. 체크아웃, 잠금·중복 실행, 가상환경·의존성, Keychain 또는 운영 키 입력 및 터널 진단·시작을 조정한다. |
+| [`start.sh`](../start.sh), [`start_mcp.py`](../job-serch/mcp_server/start_mcp.py) | Bash 진입점이 Python 런처로 위임한다. 체크아웃, 잠금·중복 실행, 가상환경·해시 고정 의존성, Keychain 또는 운영 키 입력 및 터널 진단·시작을 조정한다. |
 
 Notion 근거는 연결된 호스트에서 읽고 서버에는 지원 회사 배열, 실제 조회 범위 및 필요한 지문을 전달한다. 로컬 Run과 SQLite가 재개에 필요한 상태를 갖는다. 진행률 조회와 사용자에게 결과 파일이 전달됐는지는 각각 확인한다. 원격 실행용 [수동 Workflow](../.github/workflows/job-search-remote.yml)는 별도의 승인된 입력 경로다. [MCP 운영 가이드](../job-serch/mcp_server/README.md) · [평가 설계](../job-serch/EVALUATION-V11.md)
 
@@ -48,4 +48,6 @@ Notion 근거는 연결된 호스트에서 읽고 서버에는 지원 회사 배
 
 ## 보안·검증 경계
 
-기준 main에는 Job Search MCP·하네스 및 Job Motivation·Pipeline의 오프라인 [워크플로](../.github/workflows)가 있으며 Workout의 격리 테스트는 모듈 가이드에 있다. 공개 준비용 소스·이력 검사, 개인정보 검사, 의존성 잠금과 Workout CI는 [PR #18](https://github.com/hos0ek71/my_skiils/pull/18)의 제안이다. 브랜치나 호스트에 따라 이용 가능한 인증, 검사 및 도구가 달라지므로 해당 SHA와 CI 실행을 근거로 보고한다.
+[기본 보안 Workflow](../.github/workflows/security.yml)는 PR의 변경 범위와 현재 소스의 보안 정책을 확인하고, 격리 PostgreSQL로 Workout 회귀를 실행한다. [보안 스크립트](../scripts/security-check.sh)는 Git Index와 작업 트리를 각각 검사하며, [공개 전 심화 Workflow](../.github/workflows/public-release-audit.yml)는 접근 가능한 Git 이력과 추가 스캐너를 사용한다. CI가 보는 소스 SHA와 검사 모드를 결과에 남긴다.
+
+Job Search와 Workout의 잠금 파일은 런타임 설치와 CI가 같은 Python 버전 조건에서 같은 의존성을 선택하도록 한다. 운영 호환성, 과거 이력의 개인정보와 외부 코드 권리는 별도 공개 판단 근거다. [보안 운영 가이드](../security/REMEDIATION.md) · [공개 점검표](../security/PUBLIC_RELEASE_CHECKLIST.md)

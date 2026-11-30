@@ -1,0 +1,14 @@
+rules:
+  - id: no-disabled-jwt-signatures
+    message: Application JWTs must verify their signature.
+    languages: [python]
+    severity: ERROR
+    pattern: |
+      jwt.decode(..., options={..., "verify_signature": False, ...}, ...)
+  - id: no-shell-interpolation-in-python
+    message: Pass executable arguments as an array.
+    languages: [python]
+    severity: ERROR
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)

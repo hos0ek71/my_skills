@@ -2,12 +2,11 @@
 """Explicit opt-in fresh-context Responses API reviewer. No secrets or raw response logs."""
 from __future__ import annotations
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
 import sys
-import urllib.error
-import urllib.request
 
 SCHEMA = {
     "type": "object",
@@ -81,16 +80,22 @@ def main():
     if not isinstance(evidence, dict) or not all(x in evidence for x in ("draft", "source_facts")):
         sys.exit("BLOCKED: evidence JSON needs draft and source_facts")
     request_payload = build_payload(evidence, args.model)
-    req = urllib.request.Request("https://api.openai.com/v1/responses",
-                                 data=json.dumps(request_payload, ensure_ascii=False).encode("utf8"),
-                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
-                                 method="POST")
+    connection = http.client.HTTPSConnection("api.openai.com", timeout=120)
     try:
-        with urllib.request.urlopen(req, timeout=120) as f:
-            response = json.loads(f.read())
-        review = parse_response(response)
-    except (urllib.error.URLError, json.JSONDecodeError, ValueError) as e:
+        connection.request("POST", "/v1/responses",
+                           body=json.dumps(request_payload, ensure_ascii=False).encode("utf8"),
+                           headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("Unexpected review API status")
+        raw = response.read(1_000_001)
+        if len(raw) > 1_000_000:
+            raise ValueError("Review response too large")
+        review = parse_response(json.loads(raw))
+    except (OSError, http.client.HTTPException, ValueError):
         sys.exit("BLOCKED: independent review API/parse failed; check permissions, connectivity, refusal, schema or completion status (sensitive response suppressed)")
+    finally:
+        connection.close()
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     if args.output_json.exists():
         sys.exit("BLOCKED: refusing to overwrite previous review")

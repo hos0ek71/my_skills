@@ -292,7 +292,7 @@ exec "{real}" "$@"
             os.close(fd)
 
     def test_doctor_failure_and_wrong_checkout_never_start(self):
-        for extra in ({"TEST_DOCTOR_FAILURE":"1"}, {"TEST_TARGET":"/tmp/another/.venv/bin/python /tmp/another/server.py"}):
+        for extra in ({"TEST_DOCTOR_FAILURE":"1"}, {"TEST_TARGET":str(self.workspace / "other/.venv/bin/python") + " " + str(self.workspace / "other/server.py")}):
             result = self.run_start("--no-update", env={**self.env, **extra})
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn(TOKEN, result.stdout+result.stderr)

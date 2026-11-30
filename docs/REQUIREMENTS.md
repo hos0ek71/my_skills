@@ -1,6 +1,6 @@
 # 프로젝트 요구사항
 
-[PR #17](https://github.com/hos0ek71/my_skiils/pull/17)이 병합된 main 커밋 `4d5e5fd`를 기준으로 작성했다. 검증할 작업에서는 명세의 기준 SHA와 해당 시점의 코드·테스트를 함께 읽는다. [PR #18](https://github.com/hos0ek71/my_skiils/pull/18)은 이 기준에서 검토 중인 보안 변경이다. 상세 도구 목록, 파일 형식과 필드는 아래의 원본 계약을 따른다.
+[PR #18](https://github.com/hos0ek71/my_skiils/pull/18)이 병합된 main 커밋 `e5cf58c`를 기준으로 작성했다. 작업별로 승인된 명세의 기준 SHA와 검토 대상의 코드·테스트를 함께 읽는다. 상세 도구 목록, 파일 형식과 필드는 아래의 원본 계약을 따른다.
 
 ## 공통 불변 조건
 
@@ -18,7 +18,7 @@
 | ID | 동작과 유지할 조건 |
 |---|---|
 | JS-01 | 전용 입력 폴더, 승인된 첨부 객체 또는 준비된 배치로 검증 하네스를 구동한다. 입력 폴더는 기본적으로 전체 스냅샷을 사용하고 증분 모드는 요청이 명시된 경우에 사용한다. 원클릭 화면을 여는 동작은 읽기 전용이며 실제 분석은 사용자 시작 동작에서 진행한다. |
-| JS-02 | 사용자가 연결한 Notion에서 지원 회사와 평가 근거를 조회한다. 서버는 회사명 배열과 실제 조회 범위를 검사한다. 평가 기준 지문이 맞아야 하며 공고 본문을 평가 자료로 취급한다. |
+| JS-02 | 인증된 읽기 전용 `get_notion_sources`에서 검증된 데이터 소스 UUID를 받아 사용자가 연결한 Notion에서 지원 회사와 평가 근거를 조회한다. 서버는 회사명 배열과 실제 조회 범위를 검사한다. 평가 기준 지문이 맞아야 하며 공고 본문을 평가 자료로 취급한다. |
 | JS-03 | Build → Collect → Pack → 판정 → Outputs 순서와 단계별 검증을 유지한다. v11은 평가 임대와 저장된 판정으로 재개한다. 실패한 Run을 재처리하거나 평가를 이전할 때 원본 Run을 유지한다. 명시적인 이전은 운영자 승인에 따른다. |
 | JS-04 | 지원되는 호스트에서 승인된 Work 구독으로 진행을 이어갈 수 있다. 미처리 입력이나 확인할 수 없는 본문은 `partial` 근거로 남긴다. 최종 순위·근거 CSV는 행 수·바이트·SHA-256을 확인한다. |
 
@@ -58,10 +58,10 @@
 | ID | 동작과 유지할 조건 |
 |---|---|
 | SE-01 | 기준 브랜치의 오프라인 CI는 하네스·MCP 계약, 런처, 패키지 및 관련 회귀를 검사한다. 권한·외부 입력·비밀정보를 다루는 변경은 대상 커밋에서 실제 사용 가능한 검사를 명세에 지정한다. 이력과 공개 적합성은 소스 변경의 기본 CI와 함께 별도 근거를 확인한다. |
-| SE-02 | PR #18에서 제공하는 보안 스크립트와 기본·심화 Workflow는 해당 브랜치의 검증 기준이다. 해당 커밋에서 실행 여부와 결과를 확인한다. 심화 검사 결과, 외부 코드 권리와 운영 호환성은 공개 판단에 포함한다. |
-| ST-01 | `start.sh`는 기존 stdio 터널 운영 진입점이다. 기본 갱신은 깨끗한 로컬 main에서 fast-forward만 허용한다. `--no-update`, `--check`, `--test`의 동작과 기존 실행 잠금, 키 보호와 마스킹을 유지한다. |
+| SE-02 | 기본 PR 검사와 전체 이력의 공개 전 심화 검사를 구분한다. 작업 트리와 Git Index의 실제 blob을 독립적으로 검사한다. 심화 검사 결과, 외부 코드 권리와 운영 호환성은 공개 판단에 포함한다. |
+| ST-01 | `start.sh`는 기존 stdio 터널 운영 진입점이다. 기본 갱신은 깨끗한 로컬 main에서 fast-forward만 허용한다. `--no-update`, `--check`, `--test`의 동작과 기존 실행 잠금, 키 보호와 마스킹을 유지한다. Job Search와 Workout의 런타임·CI는 각 서비스의 해시 잠금 파일을 사용한다. |
 
-근거는 [기존 Workflows](../.github/workflows), [보안 변경 PR #18](https://github.com/hos0ek71/my_skiils/pull/18), [시작 안내](../README.md#터널-시작과-업데이트)와 [런처 구현](../job-serch/mcp_server/start_mcp.py)에 있다.
+근거는 [기존 Workflows](../.github/workflows), [보안 검사 운영 가이드](../security/REMEDIATION.md), [시작 안내](../README.md#터널-시작과-업데이트)와 [런처 구현](../job-serch/mcp_server/start_mcp.py)에 있다.
 
 ## 검증 기준
 
@@ -73,4 +73,4 @@
 | Workout MCP | `workout-mcp/`에서 `python -m pytest -q tests`. 격리 PostgreSQL이 필요한 검증은 전용 `WORKOUT_TEST_POSTGRES_DSN`으로 수행하고 브라우저 검증에는 Chromium을 준비한다. [개발 가이드](../workout-mcp/README.md#개발과-테스트) |
 | Job Pipeline와 Job Motivation | 루트에서 `python -m unittest discover -s plugins/chatgpt-job-pipeline/skills/job-pipeline/tests`와 `python -m unittest discover -s plugins/tests`. 패키지 변경은 [ZIP 비교 절차](../.github/workflows/job-motivation.yml)도 적용한다. |
 | 런처 | 루트에서 `bash -n start.sh`, `python -m unittest discover -s job-serch/launcher_tests`. 준비된 격리 체크아웃에서는 `./start.sh --test`도 실행할 수 있다. |
-| 보안과 문서 | 대상 커밋에 보안 스크립트나 Workflow가 있으면 관련 모드를 실행한다. 문서 변경은 변경 범위, 링크, 검증 명령과 예제에 실데이터가 들어갔는지 점검한다. 실행한 도구와 범위를 실제 결과로 기록한다. |
+| 보안과 문서 | 대상 커밋에서 `./scripts/security-check.sh` 또는 명세에 지정한 `--quick`, `--full`, `--history` 모드를 실행한다. 공개 판단에는 [심화 Workflow](../.github/workflows/public-release-audit.yml)를 확인한다. 문서 변경은 변경 범위, 링크, 검증 명령과 예제에 실데이터가 들어갔는지 점검한다. 실행한 도구와 범위를 실제 결과로 기록한다. |

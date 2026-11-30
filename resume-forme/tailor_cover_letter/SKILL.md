@@ -14,8 +14,8 @@ disable-model-invocation: true
 모든 문장은 (1) 조사로 확인한 회사 정보와 (2) 검증된 본인 경험, 둘 중 하나 이상에 근거한다.
 
 ## 데이터 정책
-- 경험의 원본은 Notion `프로젝트·경험 증빙` DB (data source: `collection://00000000-0000-4000-8000-000000000103`).
-- 프로필·선호·금지 규칙의 원본은 Notion `Claude 공통 사용자 컨텍스트` DB (data source: `collection://00000000-0000-4000-8000-000000000102`).
+- 경험의 원본은 Notion `프로젝트·경험 증빙` DB (data source: `config.notion_sources.projects`).
+- 프로필·선호·금지 규칙의 원본은 Notion `Claude 공통 사용자 컨텍스트` DB (data source: `config.notion_sources.criteria`).
 - 로컬 파일에 프로필을 복사해 두지 않는다. Notion을 읽을 수 없으면 사용자에게 해당 내용을 붙여넣어 달라고 요청한다.
 - 초안 원본 파일은 덮어쓰지 않는다. 결과는 새 파일 또는 대화로 낸다.
 

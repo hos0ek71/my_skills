@@ -10,12 +10,25 @@ from docx import Document
 S = pathlib.Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(S))
 from stage_gate import init, mark, load, sha256
-from docx_guard import assemble, resume_keep_nodes, patch_resume, patch_cover
+from docx_guard import assemble, resume_keep_nodes, patch_resume, patch_cover, check_zip
 from independent_t5 import parse_response, build_payload
 from demo_fixture import make_docx, run
 
 
 class TestJobPipeline(unittest.TestCase):
+    def test_docx_guard_rejects_unsafe_package_before_loading(self):
+        from zipfile import ZipFile
+
+        docx = self.root / "untrusted.docx"
+        with ZipFile(docx, "w") as package:
+            package.writestr("[Content_Types].xml", "<Types/>")
+            package.writestr("word/document.xml", "<document/>")
+            package.writestr("word/embeddings/unsafe.bin", b"fixture")
+        with self.assertRaises(ValueError):
+            check_zip(docx)
+        with self.assertRaises(ValueError):
+            patch_resume(docx, "첫 문장입니다. 두 번째 문장입니다.", self.root / "unused.docx")
+
     def setUp(self):
         self.t = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.t.name)

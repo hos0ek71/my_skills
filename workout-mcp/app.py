@@ -19,7 +19,7 @@ from backend.web import SessionTokenVerifier, add_web_routes, publishable_key_fo
 
 
 def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=None,
-               session_verifier=None, publishable_key=None):
+               session_verifier=None, publishable_key=None, session_audience=None):
     resource = urlsplit(resource_url)
     if (resource.scheme != 'https' or not resource.hostname or resource.path != '/mcp'
             or resource.username or resource.query or resource.fragment):
@@ -30,11 +30,13 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
         if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.fragment:
             raise ValueError('Workout OAuth issuer and JWKS must use HTTPS')
     origin = f'{resource.scheme}://{resource.netloc}'
+    if session_audience == resource_url:
+        raise ValueError('Workout browser and MCP audiences must be distinct')
     if token_verifier is None or session_verifier is None:
         keys = PyJWKClient(keys_url, timeout=5)
         token_verifier = token_verifier or OAuthTokenVerifier(issuer, resource_url, keys)
         # The web app's Clerk session tokens: same issuer and keys, issued to this origin only.
-        session_verifier = session_verifier or SessionTokenVerifier(issuer, [origin], keys)
+        session_verifier = session_verifier or SessionTokenVerifier(issuer, [origin], keys, audience=session_audience)
     store = PostgresWorkoutStore(dsn)
     service = NeonWorkoutService(store)
     required_scopes = ['profile']
@@ -89,6 +91,7 @@ def from_environment():
         return create_app(
             issuer=issuer, resource_url=resource, jwks_url=os.getenv('WORKOUT_OAUTH_JWKS_URL'),
             publishable_key=os.getenv('WORKOUT_CLERK_PUBLISHABLE_KEY'),
+            session_audience=os.getenv('WORKOUT_CLERK_SESSION_AUDIENCE') or None,
         )
 
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

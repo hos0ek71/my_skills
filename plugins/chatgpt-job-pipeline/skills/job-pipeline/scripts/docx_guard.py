@@ -4,10 +4,12 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 import hashlib
+import io
+import os
 from pathlib import Path
 import re
 import shutil
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 from lxml import etree
 from docx import Document
 from docx.oxml import OxmlElement
@@ -15,6 +17,8 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
 SECTIONS = ("성장과정", "성격사항", "교내외 활동", "지원동기 및 입사 후 포부")
+MAX_COMPRESSED_DOCX = 20 * 1024 * 1024
+MAX_EXPANDED_DOCX = 64 * 1024 * 1024
 
 
 def normal(text: str) -> str:
@@ -97,7 +101,7 @@ def semantic_node(node):
 def patch_resume(original: Path, motivation: str, out: Path) -> dict:
     if not 2 <= sentence_count(motivation) <= 3:
         raise ValueError("Resume motivation must be 2 or 3 sentences separated by punctuation + spaces")
-    doc = Document(original)
+    doc = Document(io.BytesIO(check_zip(original)))
     m, core, cover_start = resume_keep_nodes(doc)
     nodes = body_nodes(doc)
     keep_source = [deepcopy(n) for i, n in enumerate(nodes) if (i <= m or core <= i < cover_start or n.tag == qn("w:sectPr")) and i != m]
@@ -157,7 +161,7 @@ def parse_draft(path: Path):
 
 
 def patch_cover(source: Path, draft: Path, company: str, position: str, applicant: str, out: Path) -> dict:
-    doc = Document(source)
+    doc = Document(io.BytesIO(check_zip(source)))
     if any(n.tag == qn("w:tbl") for n in body_nodes(doc)):
         raise ValueError("Cover source has table layout; requires manual OOXML adaptation")
     titles = [one(doc, x) for x in SECTIONS]
@@ -207,10 +211,34 @@ def patch_cover(source: Path, draft: Path, company: str, position: str, applican
 
 
 def check_zip(path: Path):
-    with ZipFile(path) as z:
-        bad = z.testzip()
-        if bad or "word/document.xml" not in z.namelist():
-            raise ValueError("Invalid DOCX ZIP")
+    if path.suffix.lower() != ".docx" or path.is_symlink() or not path.is_file():
+        raise ValueError("Expected a regular DOCX file")
+    root = os.getenv("JOB_APPLICATION_DOCUMENT_ROOT")
+    if root and not path.resolve().is_relative_to(Path(root).expanduser().resolve()):
+        raise ValueError("DOCX is outside the configured document directory")
+    with path.open("rb") as stream:
+        data = stream.read(MAX_COMPRESSED_DOCX + 1)
+    if len(data) > MAX_COMPRESSED_DOCX:
+        raise ValueError("DOCX exceeds compressed-size limit")
+    try:
+        with ZipFile(io.BytesIO(data)) as z:
+            members = z.infolist()
+            names = set(z.namelist())
+            if (len(members) > 1000 or len(names) != len(members)
+                    or sum(member.file_size for member in members) > MAX_EXPANDED_DOCX
+                    or not {"[Content_Types].xml", "word/document.xml"}.issubset(names)):
+                raise ValueError("Invalid or oversized DOCX package")
+            for member in members:
+                name = member.filename
+                if (name.startswith("/") or "\\" in name or ".." in name.split("/")
+                        or member.flag_bits & 1 or name.lower().startswith(("word/embeddings/", "word/activex/"))
+                        or "vbaproject" in name.lower()):
+                    raise ValueError("Unsupported active content or unsafe DOCX member")
+            if z.testzip():
+                raise ValueError("Invalid DOCX ZIP")
+    except (BadZipFile, NotImplementedError, RuntimeError):
+        raise ValueError("Invalid DOCX ZIP") from None
+    return data
 
 
 def assemble(resume: Path, cover: Path, motivation: Path, draft: Path, company: str,

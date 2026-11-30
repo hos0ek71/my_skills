@@ -5,7 +5,9 @@ user ID give the same row owner as the ChatGPT OAuth token, so both see the same
 """
 
 import base64
+from html import escape
 import json
+import logging
 from urllib.parse import urlsplit
 
 import jwt
@@ -16,13 +18,14 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
-from .service import ROOT
+from .service import Blocked, ROOT
 
 MAX_BODY = 150_000
+MAX_TOKEN = 16_384
 FRONTEND = ROOT / 'frontend'
 PAGE_HEADERS = {
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': "frame-ancestors 'none'",
+    'Content-Security-Policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
 }
@@ -39,27 +42,31 @@ def publishable_key_for(issuer):
 class SessionTokenVerifier:
     """Verify Clerk session tokens issued to the web app's own origin."""
 
-    def __init__(self, issuer, origins, keys):
+    def __init__(self, issuer, origins, keys, *, audience=None):
         self.issuer = issuer
         self.origins = set(origins)
         self.keys = keys
+        self.audience = audience
 
     def verify(self, token):
+        if not 0 < len(token) <= MAX_TOKEN:
+            return None
         try:
             key = self.keys.get_signing_key_from_jwt(token).key
             claims = jwt.decode(
-                token, key, algorithms=['RS256'], issuer=self.issuer,
-                options={'require': ['iss', 'sub', 'exp', 'iat'], 'verify_aud': False},
+                token, key, algorithms=['RS256'], issuer=self.issuer, audience=self.audience,
+                options={'require': ['iss', 'sub', 'exp', 'iat', 'nbf', 'sid', 'azp']
+                         + (['aud'] if self.audience else []),
+                         'strict_aud': True},
             )
         except (jwt.PyJWTError, TypeError, ValueError):
             return None
         subject = claims.get('sub')
-        if not isinstance(subject, str) or not subject.strip():
+        session, party = claims['sid'], claims['azp']
+        if not isinstance(subject, str) or not subject.strip() or not isinstance(session, str) or not session.strip():
             return None
-        # azp is the browser origin that asked Clerk for the token; other sites' tokens are refused.
-        if 'azp' in claims and claims['azp'] not in self.origins:
-            return None
-        if claims.get('sts') == 'pending':
+        if (not isinstance(party, str) or party not in self.origins or 'client_id' in claims
+                or claims.get('sts') == 'pending' or (not self.audience and 'aud' in claims)):
             return None
         return AccessToken(
             token=token, client_id='workout-web', scopes=[], subject=subject,
@@ -69,16 +76,17 @@ class SessionTokenVerifier:
 
 def _page(issuer, publishable_key):
     widget = (FRONTEND / 'widget.html').read_text(encoding='utf-8')
-    clerk = issuer.rstrip('/') + '/npm'
+    clerk = escape(issuer.rstrip('/') + '/npm', quote=True)
+    publishable_key = escape(publishable_key, quote=True)
     head = (
         '<link rel="manifest" href="/manifest.webmanifest">'
         '<link rel="apple-touch-icon" href="/apple-touch-icon.png">'
         '<meta name="theme-color" content="#176c52">'
         '<meta name="apple-mobile-web-app-capable" content="yes">'
         '<meta name="apple-mobile-web-app-title" content="운동 기록">'
-        f'<script defer crossorigin="anonymous" src="{clerk}/@clerk/ui@1/dist/ui.browser.js"></script>'
+        f'<script defer crossorigin="anonymous" src="{clerk}/@clerk/ui@1.46.0/dist/ui.browser.js"></script>'
         f'<script defer crossorigin="anonymous" data-clerk-publishable-key="{publishable_key}" '
-        f'src="{clerk}/@clerk/clerk-js@6/dist/clerk.browser.js"></script>'
+        f'src="{clerk}/@clerk/clerk-js@6.48.1/dist/clerk.browser.js"></script>'
         f'<script>{(FRONTEND / "web-auth.js").read_text(encoding="utf-8")}</script>'
     )
     if widget.count('</head>') != 1:
@@ -126,29 +134,36 @@ def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key):
     @api.post('/api/tool', include_in_schema=False)
     async def call_tool(request: Request):
         header = request.headers.get('authorization', '')
-        user = verifier.verify(header[7:]) if header.lower().startswith('bearer ') else None
+        user = None
+        if len(header) <= MAX_TOKEN + 7 and header.lower().startswith('bearer '):
+            user = await run_in_threadpool(verifier.verify, header[7:])
         if user is None:
             return JSONResponse({'error': '로그인이 필요합니다.'}, status_code=401, headers={'Cache-Control': 'no-store'})
         if request.headers.get('origin') not in (None, origin):
             return JSONResponse({'error': '허용되지 않은 출처입니다.'}, status_code=403)
-        body = await request.body()
-        if len(body) > MAX_BODY:
-            return JSONResponse({'error': '요청이 너무 큽니다.'}, status_code=413)
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_BODY:
+                return JSONResponse({'error': '요청이 너무 큽니다.'}, status_code=413)
+            body.extend(chunk)
         try:
             request_data = json.loads(body)
             tool = tools[request_data['name']]
-            arguments = request_data.get('arguments') or {}
+            arguments = request_data.get('arguments', {})
             if not isinstance(arguments, dict):
                 raise TypeError
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             return JSONResponse({'error': '알 수 없는 요청입니다.'}, status_code=400)
 
         def run():
             context = auth_context_var.set(AuthenticatedUser(user))
             try:
                 return tool(**arguments)
-            except Exception as error:  # same shape the MCP tools return
+            except Blocked as error:
                 return {'state': 'error', 'error': str(error)}
+            except Exception as error:
+                logging.getLogger(__name__).warning('Workout web tool failed (%s)', type(error).__name__)
+                return {'state': 'error', 'error': '요청을 처리하지 못했습니다. 입력을 확인하고 다시 시도하세요.'}
             finally:
                 auth_context_var.reset(context)
 

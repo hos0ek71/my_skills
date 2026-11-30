@@ -20,11 +20,15 @@ description: "맥의 전용 폴더, staged batch 또는 첨부 HTML을 Notion �
 
 ## Notion 조회
 
-조회 전 세 데이터 소스의 스키마와 저장된 view를 읽는다. 전체 범위를 포함하는 view가 있으면 `mode=view`에서 `has_more=false`까지 조회한다. 적합한 view가 없을 때는 rows 모드를 사용하며, 전체 범위를 검증할 수 없는 상황에서는 실행을 멈춘다.
+일반 ChatGPT 웹, Work, 원클릭 실행에서 Notion을 읽기 전에 인증된 Job Search MCP의 `get_notion_sources({})`를 호출한다. 반환된 `sources`의 각 UUID에 `collection://`를 붙인다. 이전 Run의 평가를 재개하거나 Work 후속 이벤트가 새 대화에서 실행될 때도 같은 도구를 호출한다. Run 상태와 이미 생성된 CSV만 조회할 때는 Notion 재조회가 필요 없다.
 
-- 지원 회사 `collection://00000000-0000-4000-8000-000000000101`의 전체 회사 이름을 `applied` 문자열 배열에 넣는다.
-- 사용자 컨텍스트 `collection://00000000-0000-4000-8000-000000000102`의 전체 행을 조회한다. 그중 취업 기준, 희망 근무환경, 기본 프로필, 학력·교육, 확인 필요 영역의 행을 평가 기준으로 읽고 센다. 통근 정보가 해당 행에 있으면 출처를 포함한다. 프로젝트 근거는 별도 데이터 소스에서 읽는다.
-- 프로젝트 `collection://00000000-0000-4000-8000-000000000103`의 전체 요건 대조 근거를 읽는다.
+`NOTION_SOURCES_MISSING`, `NOTION_SOURCES_INVALID`, `NOTION_SOURCES_UNREADABLE`가 오면 오류를 안내하고 Notion 자료가 필요한 단계에서 멈춘다. 운영자에게 서버의 비공개 설정을 확인하도록 안내한다. 도구가 목록에 없으면 MCP 재검색 또는 서버와 스킬 갱신을 요청한다.
+
+조회할 데이터 소스의 스키마와 저장된 view를 읽는다. 전체 범위를 포함하는 view가 있으면 `mode=view`에서 `has_more=false`까지 조회한다. 적합한 view가 없을 때는 rows 모드를 사용하며, 전체 범위를 검증할 수 없는 상황에서는 실행을 멈춘다.
+
+- 지원 회사 `sources.applied`의 전체 회사 이름을 `applied` 문자열 배열에 넣는다.
+- 사용자 컨텍스트 `sources.criteria`의 전체 행을 조회한다. 그중 취업 기준, 희망 근무환경, 기본 프로필, 학력·교육, 확인 필요 영역의 행을 평가 기준으로 읽고 센다. 통근 정보가 해당 행에 있으면 출처를 포함한다. 프로젝트 근거는 별도 데이터 소스에서 읽는다.
+- 프로젝트 `sources.projects`의 전체 요건 대조 근거를 읽는다.
 - 실제 조회 건수로 `지원목록 N/N · 사용자 컨텍스트 N/N · 취업 기준 N/N · 프로젝트 N/N`을 구성한다. 사용자 컨텍스트에는 전체 조회 수를, 취업 기준에는 위 5개 영역에 해당하는 행의 수를 기록한다. 지원목록 수는 배열 길이와 같아야 한다. 권한, 조회 한도, 누락 또는 잘림 때문에 필요한 자료가 없으면 이유를 설명한다. Notion 원문은 MCP에 전달하지 않으며 근거에 필요한 출처만 남긴다.
 
 ## 수집, 평가와 전달
@@ -44,7 +48,7 @@ description: "맥의 전용 폴더, staged batch 또는 첨부 HTML을 Notion �
 - Work 웹, 데스크톱 Work Cloud 또는 dot에서 사용자가 이벤트 후속 작업을 승인했고 HTTP의 Events 목록이 보일 때 적용한다. `health_check`에서 `diagnostics_version=11`, `events_transport_enabled=true`를 확인한다. 일반 채팅, 로컬 stdio, 구독이 불가능한 환경은 기존 도구 흐름을 사용한다.
 - 최초 요청의 평가에 사용하는 Notion 필드 목록을 Work 작업 지시에 고정한다. 지원 회사 목록을 정렬하고 승인된 기준·프로젝트 행을 `source`, `url`, `properties` 객체로 구성한다. 객체 배열은 `(source,url)` 순으로 정렬한다. `{"applied":[...],"records":[...]}`를 UTF-8 JSON으로 직렬화할 때 객체 키는 정렬하고 공백과 ASCII 이스케이프는 제거한다. SHA-256 도구를 통해 `notion_revision`을 계산한다. 필수 출처, 같은 필드 또는 해시 실행 도구에 접근할 수 없으면 Events 경로를 시작하지 않는다.
 - `begin_inbox_pipeline(prepare_only=true, notion_revision=...)`로 Run을 예약한다. 상태가 `uploaded`일 때 Work의 구독 UI에서 같은 `run_id`의 `pipeline.review_ready`와 `review.continuation_ready`를 승인받아 구독한다. 결과 전달도 이어서 승인한 사용자의 경우 `pipeline.completed`도 구독한다. 두 구독이 활성 상태로 확인되면 `advance_pipeline(run_id, require_review_subscription=true, wait_seconds=0)`으로 시작한다. 서버가 예약하지 않은 Run을 새로 시작하지 않는다.
-- 리뷰 준비 또는 후속 이벤트에서 `get_run_status`로 같은 Run, 최신 상태 버전, Build·Collect·Pack 검증, `awaiting_judgments`를 확인한다. 완료 상태나 오래된 이벤트의 경우 판정을 반복하지 않는다. 승인된 Notion 자료를 다시 조회해 지문이 일치하는지 확인한다. 불일치하거나 권한이 없으면 상태와 이유를 보고한다. 원래 채팅 문맥이나 Notion 접근을 가정하지 않는다.
+- 리뷰 준비 또는 후속 이벤트에서 `get_run_status`로 같은 Run, 최신 상태 버전, Build·Collect·Pack 검증, `awaiting_judgments`를 확인한다. 완료 상태나 오래된 이벤트의 경우 판정을 반복하지 않는다. `get_notion_sources({})`의 설정으로 승인된 Notion 자료를 다시 조회해 지문이 일치하는지 확인한다. 불일치하거나 권한이 없으면 상태와 이유를 보고한다. 원래 채팅 문맥이나 Notion 접근을 가정하지 않는다.
 - 평가 배치 흐름은 위와 같다. 활성 임대나 완료 상태의 오래된 이벤트는 재평가를 시작하지 않는다. 후속 이벤트는 임대가 없고 평가가 정체돼 있을 때 최대 세 번이다. 이미 Pack이 완료된 Run은 같은 Run의 신규 `review.continuation_ready`를 승인받거나, 승인이 필요한 연결 Run을 사용한다. 과거 준비 이벤트를 다시 구독해도 재생되지 않는다.
 - Outputs 결과를 바로 얻거나 `pipeline.completed`가 오면 최신 상태를 읽고 CSV 바이트를 검증한다. 사용자 파일 제공이 가능한 호스트에서만 검증된 파일 링크를 전달한다. Work 구독 등록과 실제 후속 평가·사용자 다운로드는 각기 확인한다.
 - 실패 이벤트에는 실제 단계와 복구 가능 여부만 표시한다. 권한을 확인하고 필요한 경우 기존 방식으로 재개한다. 과거 이벤트 재생과 자동 반복 구독을 전제로 작업을 만들지 않는다.

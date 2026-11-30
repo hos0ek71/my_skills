@@ -1,0 +1,20 @@
+{
+  "revision": "a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2",
+  "sha256": {
+    "python/lang/security/deserialization/avoid-pyyaml-load.yaml": "a1ae4abf7e9476d4a440236d2d8743263e7fb39e1c68f2680467cbc66b3f7431",
+    "python/lang/security/deserialization/pickle.yaml": "ef221e31f87f24b5889c08e22e80ae176e0209c4099e822120904ed99d61a7e7",
+    "python/lang/security/unverified-ssl-context.yaml": "ff0e5b9f6cd95f5247a9242d16a398162b18945f4cda11587ed965e3c663abfe",
+    "python/lang/security/audit/subprocess-shell-true.yaml": "753ba9d29d592b3d7f5086e671e424ee05138acbf75a39b663d92aa3275f5380",
+    "python/lang/security/audit/eval-detected.yaml": "4a7d2769392c93fecb74a76b313b36b499c0ca22b42966d48f174761d85a5eec",
+    "python/lang/correctness/tempfile/mktemp.yaml": "ce94d06a2e826a738aecb09b468ea32310dea6857a4b4a614fcf410e3c0b46e5",
+    "python/jwt/security/jwt-none-alg.yaml": "c18dd17b792204e1b5ff85ccefdf2d25662a14ee9bc7c09b1778bf2268fed27c",
+    "python/sqlalchemy/security/sqlalchemy-sql-injection.yaml": "94efc2a706da4cc0fce95cf50e8ea65e0a0480503cd7d55c7841ed34905350de",
+    "javascript/browser/security/dom-based-xss.yaml": "d34055a348ee0d5e6f5587825bd14c9546997550e624e3966e5ef8438f86381d",
+    "javascript/browser/security/insecure-document-method.yaml": "c2071baab4896cb66b3337ef2d901c9c772a6cbcfd4b2c942efb74ee0be3b7f3",
+    "javascript/browser/security/insecure-innerhtml.yaml": "3f2854f92c3c8a1ba3a107a140a5b31789650851be57586fd21a409e129193e4",
+    "javascript/lang/security/detect-eval-with-expression.yaml": "3b8fe2524b094c72c34aaa6d21b0408ffdac2471a335125cf726993253777951",
+    "javascript/lang/security/detect-insecure-websocket.yaml": "65935c49d62e264a6b85a496455989137d7e82d4698855d511d173ed08ad3099",
+    "javascript/jose/security/jwt-none-alg.yaml": "01506ef4f6a16636863369425d853bf751bea29791a15e2037fa25cc098d2a30",
+    "javascript/lang/security/audit/dangerous-spawn-shell.yaml": "1a81f91e9ad9ea4c62a9b0bda4dcf3cf2fc1bb6f2d9e2580ea3effa6bfe9ba74"
+  }
+}

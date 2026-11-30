@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import os
 import time
 import unittest
@@ -46,7 +47,9 @@ def make_app(dsn=None):
 
 class PublishableKeyTest(unittest.TestCase):
     def test_development_key_comes_from_frontend_api_host(self):
-        self.assertEqual(publishable_key_for(ISSUER), 'pk_test_ZXhhbXBsZS10ZXN0LmNsZXJrLmFjY291bnRzLmRldiQ')
+        encoded = publishable_key_for(ISSUER).removeprefix('pk_test_')
+        self.assertEqual(base64.b64decode(encoded + '=' * (-len(encoded) % 4)).decode(),
+                         'example-test.clerk.accounts.dev$')
         self.assertIsNone(publishable_key_for('https://clerk.example.com'))
 
 
@@ -66,9 +69,18 @@ class SessionTokenVerifierTest(unittest.TestCase):
     def test_accepts_current_token_from_this_origin(self):
         user = self.verifier.verify(self.token())
         self.assertEqual((user.subject, user.claims['iss']), ('user_1', ISSUER))
-        claims = dict(self.claims)
-        del claims['azp']
-        self.assertIsNotNone(self.verifier.verify(jwt.encode(claims, self.key, algorithm='RS256')))
+
+    def test_requires_browser_session_identity_and_separates_audiences(self):
+        for missing in ('azp', 'sid'):
+            claims = {name: value for name, value in self.claims.items() if name != missing}
+            self.assertTrue(self.verifier.verify(jwt.encode(claims, self.key, algorithm='RS256')) is None)
+        for changed in ({'sid': ''}, {'azp': [ORIGIN]}, {'aud': RESOURCE}, {'client_id': 'oauth-client'}):
+            with self.subTest(changed=changed):
+                self.assertTrue(self.verifier.verify(self.token(**changed)) is None)
+        configured = SessionTokenVerifier(ISSUER, [ORIGIN], self.verifier.keys, audience='workout-web')
+        self.assertIsNotNone(configured.verify(self.token(aud='workout-web')))
+        self.assertIsNone(configured.verify(self.token(aud=RESOURCE)))
+        self.assertIsNone(configured.verify(self.token()))
 
     def test_rejects_other_origins_issuers_and_stale_tokens(self):
         now = int(time.time())
@@ -98,10 +110,10 @@ class WebRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get('/')).headers['location'], '/app')
         page = await self.client.get('/app')
         self.assertEqual(page.status_code, 200)
-        for part in ('data-clerk-publishable-key="pk_test_example"', f'{ISSUER}/npm/@clerk/clerk-js@6/',
-                     f'{ISSUER}/npm/@clerk/ui@1/', 'window.workoutWeb', 'rel="manifest"', 'id="prepare"'):
+        for part in ('data-clerk-publishable-key="pk_test_example"', f'{ISSUER}/npm/@clerk/clerk-js@6.48.1/',
+                     f'{ISSUER}/npm/@clerk/ui@1.46.0/', 'window.workoutWeb', 'rel="manifest"', 'id="prepare"'):
             self.assertIn(part, page.text)
-        self.assertEqual(page.headers['content-security-policy'], "frame-ancestors 'none'")
+        self.assertEqual(page.headers['content-security-policy'], "frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
         manifest = (await self.client.get('/manifest.webmanifest')).json()
         self.assertEqual((manifest['start_url'], manifest['display']), ('/app', 'standalone'))
         icon = await self.client.get('/icon-512.png?path=/etc/passwd')
@@ -124,6 +136,24 @@ class WebRoutesTest(unittest.IsolatedAsyncioTestCase):
         bad_args = await self.client.post('/api/tool', json={'name': 'get_draft', 'arguments': {'nope': 1}}, headers=signed_in)
         self.assertEqual(bad_args.json()['structuredContent']['state'], 'error')
         self.assertEqual((await self.client.post(RESOURCE, json={})).status_code, 401)
+
+    async def test_stream_limit_and_unexpected_errors_are_safe(self):
+        from backend.neon_service import NeonWorkoutService
+        from backend.web import MAX_BODY
+
+        async def chunks():
+            yield b' ' * MAX_BODY
+            yield b' '
+            self.fail('Oversized request should never drain the remaining stream')
+
+        signed_in = {'Authorization': 'Bearer web-user_1'}
+        response = await self.client.post('/api/tool', content=chunks(), headers=signed_in)
+        self.assertEqual(response.status_code, 413)
+        with patch.object(NeonWorkoutService, 'open', side_effect=RuntimeError('private test marker')):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=make_app()), base_url=ORIGIN) as client:
+                failed = await client.post('/api/tool', headers=signed_in, json={'name': 'open_workout'})
+        self.assertEqual(failed.json()['structuredContent']['state'], 'error')
+        self.assertNotIn('private test marker', failed.text)
 
 
 @unittest.skipUnless(os.getenv('WORKOUT_TEST_POSTGRES_DSN'), 'requires isolated test Postgres')

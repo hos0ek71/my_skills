@@ -30,7 +30,8 @@ let run = null;
 let busy = false;
 let terminal = false;
 let timer = null;
-const send = (data) => parent.postMessage({jsonrpc:'2.0', ...data}, '*');
+let hostOrigin;
+const send = (data) => parent.postMessage({jsonrpc:'2.0', ...data}, hostOrigin && hostOrigin !== 'null' ? hostOrigin : '*');
 function request(method, params) {
   const id = ++nextId;
   return new Promise((resolve, reject) => {
@@ -88,14 +89,24 @@ async function refresh() {
   finally { busy = false; }
 }
 window.addEventListener('message', (event) => {
-  if (event.source !== parent || event.data?.jsonrpc !== '2.0') return;
+  if (event.source !== parent || event.data?.jsonrpc !== '2.0'
+      || (hostOrigin !== undefined && event.origin !== hostOrigin)) return;
   const message = event.data;
   if (pending.has(message.id) && ('result' in message || 'error' in message)) {
     const call = pending.get(message.id);
     pending.delete(message.id);
     clearTimeout(call.expiry);
     if (message.error) call.reject(new Error('host request failed'));
-    else call.resolve(message.result);
+    else if (message.id === 1 && (message.result?.protocolVersion !== '2026-01-26'
+        || typeof message.result?.hostInfo?.name !== 'string'
+        || typeof message.result?.hostInfo?.version !== 'string')) {
+      call.reject(new Error('invalid host initialization'));
+    } else {
+      if (message.id === 1) hostOrigin = event.origin;
+      call.resolve(message.result);
+    }
+  } else if (hostOrigin === undefined) {
+    return;
   } else if (message.method === 'ui/notifications/tool-input') {
     const candidate = message.params?.arguments?.run_id;
     if (typeof candidate === 'string' && /^[0-9a-f]{32}$/.test(candidate) && !run) {

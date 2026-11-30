@@ -11,7 +11,7 @@ harness/README.md, then use harness/run.py.
 DO NOT produce a final ranking directly from the HTML list, or substitute an
 ad-hoc CSV generator for a skipped collector. The verified sequence is:
 
-1. Export applied companies and verified Notion read counts.
+1. For MCP workflows, read the three source UUIDs with the authenticated `get_notion_sources({})` tool before querying Notion, including when resuming evaluation. Export applied companies and verified Notion read counts for the local harness.
 2. harness/run.py start: run the ORIGINAL build.py (which invokes extract.py),
    collect_postings.py, and pack_batches.py with stage gates.
 3. Review all batch files and unavailability results; verify same posting IDs,

@@ -7,6 +7,8 @@ import threading
 import sys
 import json
 import os
+import re
+import stat
 from pathlib import Path
 from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
@@ -42,7 +44,7 @@ if HTTP_MODE:
         oauth = OAuthOwner(*config, os.environ.get("JOB_SEARCH_OAUTH_SCOPE", "job-search"))
 event_owner = oauth.owner if oauth else (
     hashlib.sha256(EVENTS_TOKEN.encode()).hexdigest() if HTTP_MODE and EVENTS_TOKEN else None)
-server = JobSearchServer("job-search")
+server = JobSearchServer("job-search", version="0.4.2")
 runner = Runner(Path(os.environ.get("JOB_SEARCH_DATA", "~/.job-search-mcp")).expanduser(),
                 os.environ.get("JOB_SEARCH_FILE_HOSTS", "").split(","),
                 inbox=os.environ.get("JOB_SEARCH_INBOX", "~/Downloads/job-search-inputs"),
@@ -59,17 +61,29 @@ STR = {"type":"string"}
 INT = {"type":"integer","minimum":0}
 BOOL = {"type":"boolean"}
 NOTION_REVISION = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+NOTION_FIELDS = ("applied", "criteria", "projects")
+NOTION_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+NOTION_SOURCES_OUTPUT = {
+    "type": "object",
+    "properties": {"sources": {"type": "object", "additionalProperties": False,
+                               "properties": {key: {"type": "string", "pattern": "^" + NOTION_UUID + "$"}
+                                              for key in NOTION_FIELDS},
+                               "required": list(NOTION_FIELDS)}},
+    "required": ["sources"],
+    "additionalProperties": False,
+}
 INBOX_MODE = {"type": "string", "enum": ["full", "incremental"], "default": "full"}
 
-def tool(name, description, props, required, read_only=False, meta=None):
+def tool(name, description, props, required, read_only=False, meta=None, output=None):
     return types.Tool(name=name,description=description,
         inputSchema={"type":"object","properties":props,"required":required,"additionalProperties":False},
         annotations=types.ToolAnnotations(readOnlyHint=read_only,
             destructiveHint=False,openWorldHint=False,idempotentHint=read_only),
-        _meta=meta)
+        outputSchema=output, _meta=meta)
 
 TOOLS = [
     tool("open_job_search", "Open the one-click Job Search launcher when the user invokes the app without a specific task. Do not start analysis before the user presses Start. No path or arguments.", {}, [], True, meta={"ui":{"resourceUri":"ui://job-search/launcher.html"}}),
+    tool("get_notion_sources", "Read the three operator-configured Notion source UUIDs for new or resumed reviews. Prefix a returned UUID with collection:// for the Notion connector. No arguments, tokens, or Notion content.", {}, [], True, output=NOTION_SOURCES_OUTPUT),
     tool("inspect_input_folder", "Inspect the dedicated Mac HTML inbox. Full snapshot by default; use incremental only on explicit request. Takes no path.", {"mode": INBOX_MODE}, [], True),
     tool("begin_inbox_pipeline", "Snapshot all current HTML by default and start the verified pipeline using actual Notion counts. Incremental selects files without a completed run. No path, URL, or Batch ID.", {"applied":{"type":"array","items":STR},"notion_scope":STR,"mode": INBOX_MODE, "prepare_only": BOOL, "notion_revision": NOTION_REVISION, "wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["applied","notion_scope"]),
     tool("replay_pipeline", "Create or resume a linked run after a failure using the preserved verified HTML. Optionally provide fresh Notion names and counts together.", {"run_id":ID,"applied":{"type":"array","items":STR},"notion_scope":STR,"wait_seconds":{"type":"integer","minimum":0,"maximum":10}}, ["run_id"]),
@@ -131,8 +145,44 @@ async def read_resource(uri):
     filename = resources.get(str(uri))
     if filename is None:
         raise ValueError("Unknown UI resource")
-    return [ReadResourceContents(content=Path(__file__).with_name(filename).read_text(encoding="utf-8"),
+    content = Path(__file__).with_name(filename).read_text(encoding="utf-8")
+    return [ReadResourceContents(content=content,
                                  mime_type=DASHBOARD_MIME, meta={"ui":{"csp":{"connectDomains":[],"resourceDomains":[]}}})]
+
+
+def get_notion_sources():
+    """Read operator settings through the same interface on all MCP transports."""
+    path = Path(os.environ.get("JOB_SEARCH_CONFIG_FILE") or "~/.config/my-skiils/config.json").expanduser()
+    missing = "Configure the Notion sources in the operator's private settings."
+    invalid = "Provide the three Notion source UUIDs as applied, criteria and projects."
+    unreadable = "The Notion settings file must be readable, owned by the operator and private."
+    try:
+        raw = os.environ.get("JOB_SEARCH_NOTION_SOURCES")
+        if raw:
+            sources = json.loads(raw) if len(raw) <= 1024 else False
+        else:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as config:
+                info = os.fstat(config.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                    raise PermissionError
+                data = config.read(16_385)
+            payload = json.loads(data) if len(data) <= 16_384 else False
+            sources = payload.get("notion_sources", {}) if isinstance(payload, dict) else False
+    except FileNotFoundError:
+        raise ReviewError("NOTION_SOURCES_MISSING", missing) from None
+    except OSError:
+        raise ReviewError("NOTION_SOURCES_UNREADABLE", unreadable) from None
+    except (ValueError, RecursionError):
+        raise ReviewError("NOTION_SOURCES_INVALID", invalid) from None
+
+    if isinstance(sources, dict) and (not sources or
+            set(sources) == set(NOTION_FIELDS) and all(value == "" for value in sources.values())):
+        raise ReviewError("NOTION_SOURCES_MISSING", missing)
+    if not isinstance(sources, dict) or set(sources) != set(NOTION_FIELDS) or not all(
+            isinstance(value, str) and re.fullmatch(NOTION_UUID, value, re.IGNORECASE) for value in sources.values()):
+        raise ReviewError("NOTION_SOURCES_INVALID", invalid)
+    return {"sources": {key: sources[key].lower() for key in NOTION_FIELDS}}
 
 
 @server.list_tools()
@@ -142,6 +192,8 @@ async def list_tools():
 def call(name,a):
     if name == "open_job_search":
         return {"state":"ready", "mode":"full", "message":"시작 버튼을 누르면 전용 폴더 전체 분석을 요청합니다. 아직 Run을 생성하지 않았습니다."}
+    if name == "get_notion_sources":
+        return get_notion_sources()
     if name == "inspect_input_folder":
         return runner.inbox_status(mode=a.get("mode", "full"))
     if name == "begin_inbox_pipeline":
@@ -220,7 +272,7 @@ async def call_tool(name,arguments):
             raise ReviewError("INVALID_ARGUMENTS", "Check the tool input schema.")
         result = await asyncio.to_thread(call,name,args)
         return types.CallToolResult(content=[types.TextContent(type="text",text=json.dumps(result,ensure_ascii=False))],
-                                    structuredContent=result if name in {"get_review_progress", "open_job_search"} else None)
+                                    structuredContent=result if name in {"get_review_progress", "open_job_search", "get_notion_sources"} else None)
     except (UploadError, ReviewError) as exc:
         return types.CallToolResult(isError=True,content=[types.TextContent(type="text",text=json.dumps({"error":exc.code,"message":str(exc),**exc.details},ensure_ascii=False))])
     except ValueError as exc:
@@ -325,7 +377,8 @@ def create_http_app():
 
     async def handle(scope, receive, send):
         if event_owner is None:
-            return await manager.handle_request(scope, receive, send)
+            return await error(None, -32000, "HTTP authentication is not configured", status=503)(
+                scope, receive, send)
 
         request = Request(scope, receive)
         authorization = request.headers.get("authorization", "")
@@ -406,6 +459,8 @@ def create_http_app():
 def http_main():
     import uvicorn
 
+    if event_owner is None:
+        raise SystemExit("HTTP requires OAuth or a development token. Use stdio for Secure MCP Tunnel.")
     uvicorn.run(create_http_app(), host="127.0.0.1", port=8787, access_log=False)
 
 

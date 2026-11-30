@@ -201,7 +201,7 @@ def prepare_python(env, *, check=False):
 
 def prepare_dependencies(env, *, check=False):
     pip = [str(PYTHON), "-I", "-B", "-m", "pip", "--isolated", "--disable-pip-version-check"]
-    requirements = ["-r", str(REQUIREMENTS)]
+    requirements = ["--require-hashes", "-r", str(REQUIREMENTS)]
     probe = capture([*pip, "install", "--dry-run", "--no-index", *requirements], env)
     if "no such option: --dry-run" in probe.stderr:
         raise StartError(".venv의 pip 22.2 이상이 필요합니다. 가상환경의 pip를 확인하세요.")
