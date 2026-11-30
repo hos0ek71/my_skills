@@ -208,3 +208,12 @@ v10에서 도입한 Events는 인증된 Streamable HTTP 연결에 Work 이벤트
 - [ChatGPT 호환성 점검](CHATGPT_PORTING_REPORT.md)
 - [ChatGPT 채용공고 검색 스킬](plugins/chatgpt-job-search/skills/job-search/SKILL.md)
 - [OpenAI Secure MCP Tunnels](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+## AI 공통 개발 컨텍스트
+
+두 환경 모두 [AGENTS.md](AGENTS.md)와 해당 작업의 승인된 명세에서 시작한다. 새 작업에는 [명세 양식](docs/tasks/TEMPLATE.md)을 사용한다. [요구사항](docs/REQUIREMENTS.md), [구조](docs/ARCHITECTURE.md), [기술 결정](docs/DECISIONS.md), [리뷰 기준](docs/REVIEW_POLICY.md)은 저장소에서 함께 관리한다.
+
+- **Codex CLI**는 대상 체크아웃을 열고 작업 명세 경로와 확정 SHA를 전달한다. 저장소의 `AGENTS.md`와 대상 경로의 하위 지침을 적용한다. [Codex 저장소 지침](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+- **ChatGPT 웹**에는 같은 기준·명세·검토 SHA를 전달하고 [웹 리뷰 요청 예시](docs/REVIEW_POLICY.md#chatgpt-웹에서-리뷰-시작)를 사용한다. 권한이나 버전 확인이 어려우면 검토 범위만 정제하여 전달한다.
+
+완료 기준별 증거와 실행한 테스트는 [PR 양식](.github/pull_request_template.md)으로 공유한다. 이 절차는 기존 ChatGPT·Codex 사용 환경과 로컬·CI 검증을 사용한다.
