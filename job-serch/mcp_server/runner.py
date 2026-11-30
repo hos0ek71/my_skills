@@ -230,7 +230,10 @@ class Runner:
         journal = state.get("event_journal", [])
         name = {"running": "started", "awaiting_judgments": "review_ready",
                 "complete": "completed", "partial": "completed", "failed": "failed"}.get(status)
-        if not name or (name == "started" and any(e["name"] == "pipeline.started" for e in journal)):
+        if not name:
+            return None
+        if name == "started" and (state.get("phase") != "start"
+                                  or any(e["name"] == "pipeline.started" for e in journal)):
             return None
         try:
             manifest = json.loads((path / "work/manifest.json").read_text())

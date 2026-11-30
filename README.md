@@ -2,7 +2,7 @@
 
 개인 AI 에이전트용 스킬과 실행 하네스를 관리하는 저장소. AI의 비정형 판단과 Python의 결정적 실행·검증을 분리하여 채용공고 검색 및 지원서 작성 업무의 재현성을 높인다.
 
-**Job Search MCP v10** · Mac 전용 입력 폴더와 검증된 Python 하네스 · [운영 가이드](job-serch/mcp_server/README.md) · [연구와 검증](job-serch/PIPELINE-V9.md)
+**Job Search MCP v10** · Mac 전용 입력 폴더와 검증된 Python 하네스 · [운영 가이드](job-serch/mcp_server/README.md) · [v10 설계와 검증](job-serch/PIPELINE-V10.md)
 
 ## 이 저장소의 앱
 

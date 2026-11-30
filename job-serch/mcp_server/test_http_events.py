@@ -52,3 +52,36 @@ class HTTPEventsTest(unittest.TestCase):
                                       "JOB_SEARCH_DEV_MCP_TOKEN": "x" * 48},
                                  capture_output=True, text=True, timeout=15)
             self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_oauth_metadata_and_token_authenticate_the_same_event_endpoint(self):
+        oauth_setup = """
+from cryptography.hazmat.primitives.asymmetric import rsa
+import jwt
+import time
+from server import oauth
+key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+public = {**json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())), "kid":"mcp"}
+oauth.load = lambda _url: {"keys":[public]}
+EVENTS_TOKEN = jwt.encode({"iss":oauth.issuer,"aud":oauth.resource,"sub":oauth.subject,
+                           "scope":oauth.scope,"exp":int(time.time())+60}, key,
+                          algorithm="RS256", headers={"kid":"mcp"})
+"""
+        probe = PROBE.replace('headers = {"Accept"', oauth_setup+'\nheaders = {"Accept"')
+        probe = probe.replace('    init = call("initialize"', '''
+    metadata = client.get("/.well-known/oauth-protected-resource/mcp")
+    assert metadata.status_code == 200
+    assert metadata.json()["resource"] == oauth.resource
+    assert metadata.json()["authorization_servers"] == [oauth.issuer]
+    denied = client.post("/mcp", json={"jsonrpc":"2.0","id":1,"method":"events/list"})
+    assert denied.status_code == 401
+    assert 'resource_metadata=' in denied.headers['www-authenticate']
+    init = call("initialize"''')
+        with tempfile.TemporaryDirectory() as temp:
+            run = subprocess.run([sys.executable, "-c", probe, "--http"], cwd=Path(__file__).parent,
+                                 env={**os.environ, "JOB_SEARCH_DATA": temp, "JOB_SEARCH_DEV_MCP_TOKEN":"",
+                                      "JOB_SEARCH_OAUTH_ISSUER": "https://issuer.example.org/",
+                                      "JOB_SEARCH_OAUTH_JWKS_URL": "https://issuer.example.org/jwks",
+                                      "JOB_SEARCH_OAUTH_RESOURCE": "https://tunnel.example.org/mcp",
+                                      "JOB_SEARCH_OAUTH_SUBJECT": "owner", "JOB_SEARCH_OAUTH_SCOPE":"job-search"},
+                                 capture_output=True, text=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)

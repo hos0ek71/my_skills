@@ -143,3 +143,16 @@ else:
                 self.assertFalse(runner.events.deliver_one())
             finally:
                 runner.close()
+
+    def test_existing_v9_review_does_not_emit_a_new_start_during_finalize(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Runner(Path(folder)/"runs", [])
+            try:
+                run = runner.store_inputs([("page.html", b"<html></html>")], [],
+                    "지원목록 0/0 · 취업 기준 1/1 · 프로젝트 1/1")["run_id"]
+                directory = runner.path(run)
+                state = runner.state(directory)
+                state.update(status="running", phase="finalize", state_version=2)
+                self.assertIsNone(runner.transition_event(directory, state))
+            finally:
+                runner.close()
