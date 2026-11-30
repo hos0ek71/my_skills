@@ -29,7 +29,9 @@ with TestClient(create_http_app(), base_url="http://127.0.0.1:8787") as client:
     init = call("initialize", {"protocolVersion":"2025-03-26", "capabilities":{},
                                "clientInfo":{"name":"test","version":"1"}})
     assert init["result"]["capabilities"]["events"] == {}, init
-    assert len(call("tools/list")["result"]["tools"]) == 22
+    tools = call("tools/list")["result"]["tools"]
+    assert len(tools) == 23, len(tools)
+    assert "open_job_search" in {tool["name"] for tool in tools}
     assert call("events/list", auth=False)["error"]["code"] == -32024
     events = call("events/list")["result"]["events"]
     assert set(e["name"] for e in events) == {"pipeline.started","pipeline.review_ready","pipeline.completed","pipeline.failed","review.continuation_ready"}

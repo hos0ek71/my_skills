@@ -117,3 +117,7 @@ notion_revision = hashlib.sha256(encoded).hexdigest()
 기존 17개 도구는 남아 있다. 평가 큐가 활성화된 Run의 판정은 해당 큐로 제출한다. `download_results`는 서버가 검증한 CSV의 정확한 바이트를 제공한다. ChatGPT의 사용자 다운로드 여부를 서버가 확인할 수 있는 신호는 없다.
 
 이 저장소와 확인한 운영 디렉터리에는 `start.sh`가 없다. 기존 HTTP 또는 stdio 진입점이 평가 SQLite 및 복구를 자동으로 준비한다. 운영 터널 설정과 실행 중인 프로세스는 유지하고, 배포를 승인했을 때만 새 체크아웃에서 기존 실행 방식을 사용한다. [v11 설계 및 검증](../EVALUATION-V11.md)
+
+## 원클릭 실행 화면
+
+`open_job_search`는 인수 없는 읽기 전용 MCP 도구로 Run을 생성하지 않고 `ui://job-search/launcher.html`을 연다. 사용자가 전체 분석 시작 버튼을 누르면 호스트의 `ui/message`로 전용 폴더 full 분석 지시를 전달한다. 중복 클릭을 차단하며 요청 전달 확인이 실패하면 자동 재전송하지 않는다. 기존 22개 도구는 유지되어 총 23개가 노출된다. Notion 원문 전송, 자동 migration, 실행 한도 우회는 하지 않는다. Work Events 및 실제 호스트 전달은 배포 후 검증한다.
