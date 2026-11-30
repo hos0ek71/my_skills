@@ -9,6 +9,7 @@
 | 앱 | 실행 위치 | 문서 |
 | --- | --- | --- |
 | Job Search MCP v11 | Mac 로컬 + OpenAI Secure MCP Tunnel | 이 문서 |
+| 회사별 지원동기 | ChatGPT 웹 · 채용공고와 Notion 경험으로 자기소개서·이력서용 지원동기를 채팅 표에 작성 | [설치 및 사용법](plugins/chatgpt-job-motivation/README.md) · [설치용 ZIP](plugins/chatgpt-job-motivation.zip) |
 | 운동 기록 앱 | Vercel (ChatGPT 앱 + 웹앱) · Neon · Clerk | [workout-mcp/README.md](workout-mcp/README.md) |
 
 ## 핵심 기능
