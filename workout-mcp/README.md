@@ -87,7 +87,7 @@ ChatGPT는 앱을 연결할 때 한 번 로그인한 뒤 토큰을 보관하고 
 ```sh
 cd workout-mcp
 python3 -m venv .venv && source .venv/bin/activate
-python -m pip install -r requirements.txt pytest
+python -m pip install -r requirements.txt -r requirements-test.txt
 python -m unittest tests.test_web tests.test_routines tests.test_mcp tests.test_oauth \
   tests.test_drive_import tests.test_hosted_demo tests.test_neon_rules
 python -m pytest -q tests/test_service.py

@@ -41,7 +41,7 @@ jobs:
           fi
           shellcheck start.sh
           python -m unittest discover -s job-serch/launcher_tests -v
-      - run: python -m pip install -r job-serch/mcp_server/requirements.txt
+      - run: python -m pip install --require-hashes -r job-serch/mcp_server/requirements.txt
       - run: python -m unittest discover -s job-serch/mcp_server -v
       - run: python -m unittest discover -s job-serch/harness/tests -v
       - name: Check offline collector and CSV benchmark fixture
@@ -79,7 +79,9 @@ jobs:
           cd job-serch/mcp_server
           python - <<'PY'
           from server import TOOLS
-          assert len(TOOLS)==23
+          assert len(TOOLS)==24
+          sources=next(t for t in TOOLS if t.name=="get_notion_sources")
+          assert sources.annotations.readOnlyHint and not sources.inputSchema["properties"]
           inbox=next(t for t in TOOLS if t.name=="begin_inbox_pipeline")
           assert set(inbox.inputSchema["required"])=={"applied","notion_scope"}
           assert set(inbox.inputSchema["properties"])=={"applied","notion_scope","wait_seconds","mode","prepare_only","notion_revision"}
