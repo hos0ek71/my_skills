@@ -1,0 +1,19 @@
+{
+  "name": "chatgpt-job-motivation",
+  "version": "1.0.0",
+  "description": "채용 상세공고와 회사 자료를 조사하고 연결된 Notion의 지원자 경험을 대조해 회사별 지원동기 두 편을 한국어 채팅 표로 제공합니다.",
+  "author": {"name": "hos0ek71"},
+  "repository": "https://github.com/hos0ek71/my_skiils",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "회사별 지원동기",
+    "shortDescription": "공고와 Notion 경험으로 쓰는 지원동기 두 편",
+    "longDescription": "채용공고 URL에서 채용 주체, 직무의 요구사항과 회사 사업을 확인합니다. 이미지 공고는 원본을 판독하고, 회사별로 자기소개서용 지원동기와 이력서용 요약을 제공합니다. 웹 검색·이미지 열람과 사용자가 연결한 Notion의 읽기 권한을 사용합니다.",
+    "developerName": "hos0ek71",
+    "category": "Productivity",
+    "capabilities": ["Read"],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png",
+    "defaultPrompt": "이 공고를 조사하고 내 Notion 경험과 연결해 자기소개서용 지원동기와 이력서용 2~3문장을 회사별로 써 줘."
+  }
+}

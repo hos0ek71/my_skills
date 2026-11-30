@@ -1,0 +1,12 @@
+{
+  "name": "resume-forme-web",
+  "interface": {"displayName": "Resume Forme 웹 플러그인"},
+  "plugins": [
+    {
+      "name": "chatgpt-job-motivation",
+      "source": {"source": "local", "path": "./chatgpt-job-motivation"},
+      "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+      "category": "Productivity"
+    }
+  ]
+}
