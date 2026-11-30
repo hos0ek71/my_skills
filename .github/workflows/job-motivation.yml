@@ -8,6 +8,7 @@ on:
       - "plugins/chatgpt-job-motivation/**"
       - "plugins/chatgpt-job-motivation.zip"
       - "plugins/package_job_motivation.py"
+      - "plugins/requirements.txt"
       - "plugins/tests/**"
       - "plugins/chatgpt-job-pipeline/**"
       - "resume-forme/job_pipeline/references/motivation-guide.md"
@@ -19,6 +20,7 @@ on:
       - "plugins/chatgpt-job-motivation/**"
       - "plugins/chatgpt-job-motivation.zip"
       - "plugins/package_job_motivation.py"
+      - "plugins/requirements.txt"
       - "plugins/tests/**"
       - "plugins/chatgpt-job-pipeline/**"
       - "resume-forme/job_pipeline/references/motivation-guide.md"
@@ -41,12 +43,12 @@ jobs:
           git init --bare "$RUNNER_TEMP/source.git"
           git -C "$RUNNER_TEMP/source.git" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --depth=1 --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           test "$(git -C "$RUNNER_TEMP/source.git" rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
-          git -C "$RUNNER_TEMP/source.git" archive "$GITHUB_SHA" plugins/.agents/plugins plugins/package_job_motivation.py plugins/tests plugins/chatgpt-job-motivation plugins/chatgpt-job-motivation.zip plugins/chatgpt-job-pipeline resume-forme/job_pipeline/references/motivation-guide.md | tar -xf -
-      - uses: actions/setup-python@v5
+          git -C "$RUNNER_TEMP/source.git" archive "$GITHUB_SHA" plugins/.agents/plugins plugins/package_job_motivation.py plugins/requirements.txt plugins/tests plugins/chatgpt-job-motivation plugins/chatgpt-job-motivation.zip plugins/chatgpt-job-pipeline resume-forme/job_pipeline/references/motivation-guide.md | tar -xf -
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - name: Install offline test dependencies
-        run: python -m pip install Pillow python-docx
+        run: python -m pip install -r plugins/requirements.txt
       - name: Test Job Motivation
         run: python -m unittest discover -s plugins/tests -v
       - name: Run existing Job Pipeline regression tests

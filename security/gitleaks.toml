@@ -1,0 +1,18 @@
+title = "my_skiils secret detection"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "private-mcp-runtime-token"
+description = "Assigned MCP control or development credential"
+regex = '''(?i)\b(?:CONTROL_PLANE_API_KEY|JOB_SEARCH_DEV_MCP_TOKEN)\s*[:=]\s*["']?([A-Za-z0-9_./+~-]{32,})'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["control_plane_api_key", "job_search_dev_mcp_token"]
+
+[[rules]]
+id = "clerk-secret-key"
+description = "Clerk backend secret"
+regex = '''\bsk_(?:test|live)_[a-zA-Z0-9_-]{24,}\b'''
+keywords = ["sk_test_", "sk_live_"]

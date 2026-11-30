@@ -19,17 +19,17 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Fetch pinned source without submodule traversal
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git init --bare "$RUNNER_TEMP/source.git"
           git -C "$RUNNER_TEMP/source.git" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --depth=1 --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           test "$(git -C "$RUNNER_TEMP/source.git" rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
           git -C "$RUNNER_TEMP/source.git" archive "$GITHUB_SHA" start.sh .gitignore job-serch plugins/chatgpt-job-search | tar -xf -
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
       - name: Validate the Job Search launcher without credentials
