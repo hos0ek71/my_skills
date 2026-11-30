@@ -15,7 +15,7 @@
 
 ## Source endpoints
 
-Experience DB hinted by upstream: `collection://00000000-0000-4000-8000-000000000103` and context DB `collection://00000000-0000-4000-8000-000000000102`. Treat these as lookup *hints*, not proof of accessible data; fetch first, confirm schema/permissions, then query. Do not hardcode SQL column names without schema.
+Experience DB hinted by upstream: `config.notion_sources.projects` and context DB `config.notion_sources.criteria`. Treat these as lookup *hints*, not proof of accessible data; fetch first, confirm schema/permissions, then query. Do not hardcode SQL column names without schema.
 
 `GitHub`: `hos0ek71/my_skiils` is the *skill source*, not proof of personal project contributions. For project facts use the actual project repo, authorship and PR diff.
 

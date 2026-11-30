@@ -26,7 +26,7 @@ disable-model-invocation: true
 - 두 글은 같은 방향이지만 문장을 그대로 복사하지 않는다. 이력서 쪽은 자기소개서 지원동기의 요약이다.
 - 기본 이력서 상단(핵심역량 위)의 "지원동기" 칸은 **이력서 지원동기 칸**이다. 자기소개서로 보지 않는다. 그 칸에 긴 글(자리표시 포함)이 있어도 2~3문장으로 바꾼다.
 
-**작성 기준 문서**: `references/motivation-guide.md`(가이드 PDF의 지원동기·자기소개서 작성법 정리). 워커는 이 파일을 자동으로 받지 않는다. 코디네이터가 T3~T6 명세에 절대 경로(`/home/example-user/.claude/skills/job_pipeline/references/motivation-guide.md`)를 적어 두면 워커가 그 경로를 직접 읽는다.
+**작성 기준 문서**: `references/motivation-guide.md`(가이드 PDF의 지원동기·자기소개서 작성법 정리). 워커는 이 파일을 자동으로 받지 않는다. 코디네이터가 T3~T6 명세에 절대 경로(`${HOME}/.claude/skills/job_pipeline/references/motivation-guide.md`)를 적어 두면 워커가 그 경로를 직접 읽는다.
 
 **결과물은 docx 두 개로 분리한다.** 하나의 이력서 파일에 자기소개서를 함께 담지 않는다.
 - `이력서({COMPANY}).docx`: 기본 이력서 사본. 자기소개서 부분이 들어 있었다면 그 부분만 빼고, 이력서 본문은 그대로 둔다.
@@ -94,20 +94,20 @@ DAG·절대 규칙·Task 명세·산출물은 두 백엔드가 같다. 다른 �
 2. **백엔드 가이드**
    - Orca: `orca skills get orchestration`을 한 번 실행해 현재 버전 사용법을 읽는다. 명령은 그 가이드를 우선한다.
    - herdr: `references/backend-herdr.md`를 읽고, 그 문서의 "0단계 추가 점검"을 한다(`herdr --skill`로 현재 버전 사용법 확인 포함).
-3. **워크스페이스 (Orca만)**: `orca repo list --json`에 `/home/example-user/Desktop/취업`이 있어야 한다. 없으면 `orca repo add --path /home/example-user/Desktop/취업`을 사용자 승인 후 실행한다. herdr는 워커 탭의 cwd를 `{DIR}`로 준다.
+3. **워크스페이스 (Orca만)**: `orca repo list --json`에 `${APPLICATIONS_ROOT}`이 있어야 한다. 없으면 `orca repo add --path ${APPLICATIONS_ROOT}`을 사용자 승인 후 실행한다. herdr는 워커 탭의 cwd를 `{DIR}`로 준다.
 4. **Notion 읽기**: 이 세션에서 Notion 도구를 쓸 수 있는지 확인한다. 워커가 못 쓰는 환경이면 T2를 코디네이터가 직접 한다.
 5. **`gh` 인증**: `gh auth status` (T5가 저장소를 조회한다).
 6. **입력 확정**
    - 공고 URL: 필수.
-   - 기본 이력서: `--resume`. 없으면 공고 직무에 맞춰 `/home/example-user/Desktop/이력서 최종/`의 백엔드·유지보수·시스템엔지니어 중 하나를 고르고, 이유를 한 줄로 알린다.
+   - 기본 이력서: `--resume`. 없으면 공고 직무에 맞춰 `${HOME}/Desktop/이력서 최종/`의 백엔드·유지보수·시스템엔지니어 중 하나를 고르고, 이유를 한 줄로 알린다.
    - 원본 자기소개서 `{BASE_COVER}`: 아래 순서로 정한다.
      1. `--cover <docx>`가 있으면 그 파일.
      2. 없으면 기본 이력서 안의 자기소개서 부분("자기소개서"·"자 기 소 개 서" 제목부터 끝까지). 이때 `{BASE_COVER}`는 `{BASE_RESUME}#자기소개서`로 적는다.
-     3. 둘 다 없으면 기본 자기소개서 `/home/example-user/Desktop/이력서(프론트엔드).docx#자기소개서`(4개 항목이 있는 사용자 확정본)를 쓴다고 한 줄로 알리고 진행한다. 이 파일도 없으면 시작하지 않고 "원본 자기소개서 docx 경로를 `--cover`로 알려 주세요"라고 묻는다(자기소개서는 원본 내용을 줄이지 않는 규칙 때문에 원본이 꼭 필요하다).
+     3. 둘 다 없으면 기본 자기소개서 `${RESUME_SOURCE}#자기소개서`(4개 항목이 있는 사용자 확정본)를 쓴다고 한 줄로 알리고 진행한다. 이 파일도 없으면 시작하지 않고 "원본 자기소개서 docx 경로를 `--cover`로 알려 주세요"라고 묻는다(자기소개서는 원본 내용을 줄이지 않는 규칙 때문에 원본이 꼭 필요하다).
      - 기본 이력서 상단의 "지원동기" 칸 하나만 있는 경우는 "자기소개서가 있다"로 보지 않는다. 이력서 지원동기 칸이다.
    - 회사명: `--company`. 없으면 T1이 공고 법인명으로 확정한다. 사용자가 말한 이름과 다르면 공고 기준으로 쓰고 보고한다.
    - 직무명 `{POSITION}`: 공고 포지션명. 공백은 `-`로 바꾼다.
-   - 회사 폴더 `DIR=/home/example-user/Desktop/취업/<회사명>/`. 이미 있으면 기존 파일을 지우지 않는다.
+   - 회사 폴더 `DIR=${APPLICATIONS_ROOT}/<회사명>/`. 이미 있으면 기존 파일을 지우지 않는다.
    - **시험 실행**: 회사명이 `_test`로 끝나면 방어맵 저장을 건너뛴다.
 7. **비용 안내 한 줄**: 워커 6개가 실행된다는 것만 알린다. 다시 묻지 않는다.
 

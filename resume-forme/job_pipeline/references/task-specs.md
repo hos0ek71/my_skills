@@ -8,13 +8,13 @@
 
 **v3 원칙: 결과물은 docx 두 개로 분리한다.** `이력서({COMPANY}).docx`(기본 이력서 사본, 자기소개서 부분 제외)와 `자기소개서({COMPANY}).docx`(새 자기소개서)를 따로 만든다. 하나의 이력서 파일에 자기소개서를 함께 담지 않는다.
 
-**v3 예외: 이력서 상단 "지원동기" 칸은 회사별로 다시 쓴다.** 이력서 본문 중 유일하게 바꾸는 곳이다. 2~3문장으로 쓰고, 작성 기준은 `/home/example-user/.claude/skills/job_pipeline/references/motivation-guide.md` §1을 따른다. 핵심역량 섹션은 여전히 바꾸지 않는다.
+**v3 예외: 이력서 상단 "지원동기" 칸은 회사별로 다시 쓴다.** 이력서 본문 중 유일하게 바꾸는 곳이다. 2~3문장으로 쓰고, 작성 기준은 `${HOME}/.claude/skills/job_pipeline/references/motivation-guide.md` §1을 따른다. 핵심역량 섹션은 여전히 바꾸지 않는다.
 
-**작성 기준 문서**: `/home/example-user/.claude/skills/job_pipeline/references/motivation-guide.md` (가이드 PDF의 지원동기·자기소개서 작성법 정리). T3·T4·T5·T6 명세에 이 경로를 적어 워커가 직접 읽게 한다.
+**작성 기준 문서**: `${HOME}/.claude/skills/job_pipeline/references/motivation-guide.md` (가이드 PDF의 지원동기·자기소개서 작성법 정리). T3·T4·T5·T6 명세에 이 경로를 적어 워커가 직접 읽게 한다.
 
 **지원동기는 두 군데에 길이를 달리해 쓴다.** 이력서 지원동기 칸은 2~3문장 요약, 자기소개서는 성장과정·성격사항·교내외 활동·지원동기 및 입사 후 포부 4개 항목이고 "지원동기 및 입사 후 포부"에 자세히 쓴다. 두 글의 문장을 그대로 복사하지 않는다. 기본 이력서 상단(핵심역량 위)의 "지원동기" 칸은 자기소개서가 아니라 이력서 지원동기 칸이다.
 
-`{BASE_COVER}`는 원본 자기소개서다. `--cover`로 받은 docx이거나, 기본 이력서 안에 자기소개서가 들어 있으면 `{BASE_RESUME}#자기소개서`(그 파일의 "자기소개서" 제목부터 끝까지)다. 둘 다 없으면 기본값 `/home/example-user/Desktop/이력서(프론트엔드).docx#자기소개서`(4개 항목이 있는 사용자 확정본)다.
+`{BASE_COVER}`는 원본 자기소개서다. `--cover`로 받은 docx이거나, 기본 이력서 안에 자기소개서가 들어 있으면 `{BASE_RESUME}#자기소개서`(그 파일의 "자기소개서" 제목부터 끝까지)다. 둘 다 없으면 기본값 `${RESUME_SOURCE}#자기소개서`(4개 항목이 있는 사용자 확정본)다.
 
 ---
 
@@ -25,9 +25,9 @@
 - 작업 폴더: {DIR} (회사 폴더). 이 Task의 산출 파일만 만든다. 다른 Task 파일은 읽기만 한다.
 - Notion은 읽기만 한다. 쓰기·수정·댓글 금지. DB에 넣을 내용은 {DIR}/99_Notion기록후보.md 에 "## T<번호>" 제목 아래 후보로만 덧붙인다.
 - 지원서 제출, 동의 체크, 메일·메시지 발송, 공고 사이트 폼 입력 금지.
-- 원본 파일(/home/example-user/Desktop/이력서 최종/ 등)은 수정하지 않는다. 이력서 본문은 어떤 Task도 고치지 않는다(예외: 이력서 상단 "지원동기" 칸은 T6이 04_이력서지원동기.md 내용으로 바꾼다). 특히 **핵심역량 섹션은 사용자 승인 항목으로도 올리지 않고 점검 결과·질문·정비 제안에서도 제외한다**(사용자가 직접 채운다).
+- 원본 파일(${HOME}/Desktop/이력서 최종/ 등)은 수정하지 않는다. 이력서 본문은 어떤 Task도 고치지 않는다(예외: 이력서 상단 "지원동기" 칸은 T6이 04_이력서지원동기.md 내용으로 바꾼다). 특히 **핵심역량 섹션은 사용자 승인 항목으로도 올리지 않고 점검 결과·질문·정비 제안에서도 제외한다**(사용자가 직접 채운다).
 - 근거는 세 종류다.
-  (A) 외부 근거: Notion 경험 DB(collection://00000000-0000-4000-8000-000000000103)·컨텍스트 DB(collection://00000000-0000-4000-8000-000000000102), 저장소(jungle-final-project/prototype 등)의 PR·커밋, 공고·회사 공식 자료.
+  (A) 외부 근거: Notion 경험 DB(config.notion_sources.projects)·컨텍스트 DB(config.notion_sources.criteria), 저장소(jungle-final-project/prototype 등)의 PR·커밋, 공고·회사 공식 자료.
   (B) 본인 기재: 사용자가 준 원본 서류({BASE_RESUME}의 이력서, {BASE_COVER}의 자기소개서)에 적힌 사실 — 인적사항, 학력, 경력·활동, 프로젝트 기간·기관, 개인 일화 등. 외부 증빙이 없어도 사실로 본다.
   (C) 근거 없음: A·B 어디에도 없는 새 주장.
 - 처리 규칙
@@ -63,7 +63,7 @@
    - 지원 양식은 열어 보기만 한다. 입력·제출하지 않는다.
 3. 회사 근거(지원동기용): 이 직무가 맡는 제품·팀과 가까운 것을 우선해, 수치나 고유 사실이 있는 근거 2~4개를 고른다. 출처는 홈페이지, 제품 페이지, 최근 1년 기사.
    - 수치는 원문 문장을 확인한 것만 쓴다.
-4. 키워드 목록: {DIR}/.pipeline/keywords.txt (/home/example-user/desktop/jobstack/bin/jobstack-ats-match 형식: "# 필수" / "# 우대", 줄당 하나, "|" 별칭).
+4. 키워드 목록: {DIR}/.pipeline/keywords.txt (${JOBSTACK_HOME}/bin/jobstack-ats-match 형식: "# 필수" / "# 우대", 줄당 하나, "|" 별칭).
 5. 지원 판단용 메모: 고용형태, 근무지·통근, 근무시간. Notion 컨텍스트 DB의 희망 근무환경과 비교한다.
 산출: {DIR}/01_회사조사.md, {DIR}/.pipeline/keywords.txt
 완료 증거: 두 파일이 있고, 01의 모든 회사 사실에 URL·확인일이 붙어 있으며, "지원동기용 회사 근거" 절에 2개 이상이 있다.
@@ -87,9 +87,9 @@
 ## T3 자소서 초안 (agent: codex, deps: T1, T2) — tailor_cover_letter
 
 ```text
-목표: /home/example-user/.claude/skills/tailor_cover_letter/SKILL.md 의 절차로 지원동기 수정안을 만든다.
+목표: ${HOME}/.claude/skills/tailor_cover_letter/SKILL.md 의 절차로 지원동기 수정안을 만든다.
 입력: {URL}, 원본 자기소개서 {BASE_COVER}(초안), 기본 이력서 {BASE_RESUME}(상단 지원동기 칸이 있으면 그 문장도 초안), 01_회사조사.md, 02_근거팩.md.
-작성 기준: /home/example-user/.claude/skills/job_pipeline/references/motivation-guide.md §1(이력서 지원동기)·§2(자기소개서)를 먼저 읽고 따른다.
+작성 기준: ${HOME}/.claude/skills/job_pipeline/references/motivation-guide.md §1(이력서 지원동기)·§2(자기소개서)를 먼저 읽고 따른다.
 - Notion은 02_근거팩.md로 대신하고 다시 읽지 않는다.
 - 마지막 재조회 단계(9번)만 Notion에서 사용한 행의 수정 시각을 확인한다.
 추가 산출 — 소재 배분표:
@@ -107,7 +107,7 @@
 ## T4 자소서 다듬기 (agent: codex, deps: T3) — cover_letter
 
 ```text
-목표: /home/example-user/.claude/skills/cover_letter/SKILL.md 의 B) 첨삭 모드로 자기소개서 4개 항목을 완성한다.
+목표: ${HOME}/.claude/skills/cover_letter/SKILL.md 의 B) 첨삭 모드로 자기소개서 4개 항목을 완성한다.
 입력:
 - 자기소개서 초안: {BASE_COVER}. 지원동기는 03_지원동기수정안.md 1번.
 - 소재 배분: 03_소재배분.md (이 배분을 따른다)
@@ -115,8 +115,8 @@
 - 회사 근거: 01_회사조사.md
 - 금지 표현: 02_근거팩.md
 규칙:
-- 작성 기준 /home/example-user/.claude/skills/job_pipeline/references/motivation-guide.md 를 먼저 읽는다. 자기소개서는 §2(약 500자 문단, 문단마다 공고 요구사항 하나와 짝짓기, 소제목 형태), 이력서 지원동기는 §1(2~3문장, 문장별 역할)을 따른다. 이 문서와 절대 규칙(내용 줄이지 않기·근거 없는 주장 금지·진행처 표기)이 충돌하면 절대 규칙을 따른다.
-- 자기소개서의 지원동기 항목은 /home/example-user/.claude/skills/cover_letter/references/structure-guide.md 규칙(JD 1:1 매칭, Why us 필수, 막연한 동기 점검)도 따른다.
+- 작성 기준 ${HOME}/.claude/skills/job_pipeline/references/motivation-guide.md 를 먼저 읽는다. 자기소개서는 §2(약 500자 문단, 문단마다 공고 요구사항 하나와 짝짓기, 소제목 형태), 이력서 지원동기는 §1(2~3문장, 문장별 역할)을 따른다. 이 문서와 절대 규칙(내용 줄이지 않기·근거 없는 주장 금지·진행처 표기)이 충돌하면 절대 규칙을 따른다.
+- 자기소개서의 지원동기 항목은 ${HOME}/.claude/skills/cover_letter/references/structure-guide.md 규칙(JD 1:1 매칭, Why us 필수, 막연한 동기 점검)도 따른다.
   · Why us에는 01_회사조사.md "지원동기용 회사 근거"의 제품·팀 사실을 하나 이상 쓴다.
 - 성장과정·성격사항은 원본 일화를 유지하고 문장만 다듬는다. 소재를 바꿔야 한다고 판단되면 ask 로 묻는다.
 - 03_소재배분.md 에 없는 주장은 새로 만들지 않는다.
@@ -128,8 +128,8 @@
 - {DIR}/04_자기소개서.md: "## 항목 : 소제목" 형식, 4개 항목
 - {DIR}/04_이력서지원동기.md: 이력서 상단에 넣을 지원동기 2~3문장(본문만, 제목·메모 없이). 04_자기소개서.md 의 "지원동기 및 입사 후 포부"를 요약하되 문장을 그대로 복사하지 않고, §1 기준으로 쓴다. 3문장을 넘기지 않는다.
 - 04_자기소개서.md 의 "지원동기 및 입사 후 포부"는 자세히 쓴다: 회사 근거(Why us), 공고 요구사항과 짝지은 경험, 입사 후 계획.
-- {DIR}/04_자소서리포트.md: 키워드 반영률(도구·근거 기준), 글자수, 인간화 점검, 위험 문장, 자동 정정 목록(DB 주의와 어긋나 고친 원문 → 고친 표현), /home/example-user/.claude/skills/job_pipeline/references/motivation-guide.md §3 점검표 결과(이력서 지원동기·자기소개서 각각), 문단 소제목 추가 제안(있으면)
-- 방어맵: 시험 실행({COMPANY}가 _test로 끝남)이면 건너뛴다. 아니면 /home/example-user/desktop/jobstack/bin/jobstack-defense-map.mjs add --company {COMPANY} --position {POSITION} --document-ref {DIR}/04_자기소개서.md --source-skill cover-letter (entries 5개 이상, 스키마 오류 시 고쳐 재시도)
+- {DIR}/04_자소서리포트.md: 키워드 반영률(도구·근거 기준), 글자수, 인간화 점검, 위험 문장, 자동 정정 목록(DB 주의와 어긋나 고친 원문 → 고친 표현), ${HOME}/.claude/skills/job_pipeline/references/motivation-guide.md §3 점검표 결과(이력서 지원동기·자기소개서 각각), 문단 소제목 추가 제안(있으면)
+- 방어맵: 시험 실행({COMPANY}가 _test로 끝남)이면 건너뛴다. 아니면 ${JOBSTACK_HOME}/bin/jobstack-defense-map.mjs add --company {COMPANY} --position {POSITION} --document-ref {DIR}/04_자기소개서.md --source-skill cover-letter (entries 5개 이상, 스키마 오류 시 고쳐 재시도)
 완료 증거: 금지 표현·검증 메모·각주 0건(grep 결과 첨부), 항목별 글자수(원본 자기소개서 글자수와 나란히 표로 비교하고 어느 항목도 원본보다 줄지 않음), 프로젝트 첫 언급마다 진행처 표기("KDT에서 진행한 프로젝트 다짜조에서는" 형식) 점검 결과, 키워드 반영률, 같은 경험이 두 항목에서 주 소재로 쓰이지 않음.
 ```
 
@@ -140,7 +140,7 @@
 대상:
 - {DIR}/04_자기소개서.md
 - {DIR}/04_이력서지원동기.md
-- 작성 기준: /home/example-user/.claude/skills/job_pipeline/references/motivation-guide.md (§3 점검표)
+- 작성 기준: ${HOME}/.claude/skills/job_pipeline/references/motivation-guide.md (§3 점검표)
 - 비교용 이력서 본문: {BASE_RESUME} (textutil 로 텍스트 추출, 수정하지 않음)
 근거:
 - {DIR}/02_근거팩.md, {DIR}/03_소재배분.md, {DIR}/01_회사조사.md
@@ -171,7 +171,7 @@
 ## T6 조립·통합 점검 (agent: codex, deps: T5)
 
 ```text
-목표: 이력서와 자기소개서를 docx 두 개로 나눠 제출본을 만들고, /home/example-user/.claude/skills/review/SKILL.md 절차로 두 파일을 함께 통합 점검한다.
+목표: 이력서와 자기소개서를 docx 두 개로 나눠 제출본을 만들고, ${HOME}/.claude/skills/review/SKILL.md 절차로 두 파일을 함께 통합 점검한다.
 할 일:
 1. 05_팩트체크.md 에 "근거 없음·주의 위반·검증 메모"가 남아 있으면 조립하지 말고 ask 로 코디네이터에게 알린다.
    - 코디네이터가 T4에 수정을 요청한 뒤 다시 깨운다.
@@ -199,7 +199,7 @@
 3. 시각 확인: qlmanage -t -s 1400 -o {DIR}/.pipeline 로 이력서({COMPANY}).docx 와 자기소개서({COMPANY}).docx 의 첫 페이지 미리보기를 각각 만들어 본다(macOS Quick Look). 나머지 페이지는 "Word에서 확인"을 사용자 할 일로 남긴다.
 4. review 점검: 체크리스트 11항목, 키워드 반영률, 미끼·위험 문장, 개인정보(공고가 경고한 민감정보 포함)를 본다.
    - .last-review.md 스냅샷을 저장한다.
-   - 방어맵: 시험 실행이면 건너뛴다. 아니면 /home/example-user/desktop/jobstack/bin/jobstack-defense-map.mjs add --company {COMPANY} --position {POSITION} --document-ref {DIR}/자기소개서({COMPANY}).docx --source-skill review
+   - 방어맵: 시험 실행이면 건너뛴다. 아니면 ${JOBSTACK_HOME}/bin/jobstack-defense-map.mjs add --company {COMPANY} --position {POSITION} --document-ref {DIR}/자기소개서({COMPANY}).docx --source-skill review
    - 면접 예상 질문 30~40개: {DIR}/면접예상질문-{COMPANY}.md
 5. 사용자 결정 항목을 모은다. 고치지 않고 질문으로 올린다(최대 4개를 한 번에 ask).
    - 이력서 본문 쪽: 지원분야 칸이 공고 직무와 다름, 공고가 경고한 민감정보(예: 희망연봉 칸), 기본 이력서 안의 DB 주의 위반(05의 "이력서 확인 필요"). 단 핵심역량 섹션의 문구는 질문·정비 제안에 올리지 않는다
