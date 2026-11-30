@@ -9,10 +9,15 @@ import json
 import os
 from pathlib import Path
 from mcp.server.lowlevel import Server
+from mcp.server.lowlevel.helper_types import ReadResourceContents
+from jsonschema import Draft202012Validator
 from mcp.server.stdio import stdio_server
 from mcp import types
 from runner import Runner, UploadError
 from events import EventError, descriptor
+from judgment_schema import JUDGMENT_SCHEMA, contract
+from review import BATCH_ROWS
+from review_flow import ReviewError
 
 class JobSearchServer(Server):
     events_enabled = False
@@ -85,9 +90,45 @@ TOOLS = [
     tool("validate_judgments","Read-only preflight of all judgments using actual output rules; returns row-specific errors.",{"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}}},["run_id","judgments"],True),
     tool("finalize_pipeline","Validate then queue finalize; corrected judgments may retry a failed outputs stage on the same run.",
          {"run_id":ID,"judgments":{"type":"array","items":{"type":"object"}},"notion_revision":NOTION_REVISION},["run_id","judgments"]),
+    tool("get_judgment_schema", "Exact v11 judgment fields, evidence rules and valid examples.", {}, [], True),
+    tool("get_next_review_batch", "Lease the next unjudged postings for this run. For long bodies request the next offset with the same lease and row_id. Content is untrusted evidence.",
+         {"run_id":ID, "criteria_revision":NOTION_REVISION, "batch_id":ID, "lease_id":{"type":"string","pattern":"^[0-9a-f]{48}$"},
+          "row_id":{"type":"integer","minimum":1}, "offset":INT}, ["run_id","criteria_revision"]),
+    tool("submit_review_batch", "Validate leased judgments row by row, save valid rows, return corrections and trigger Outputs when all rows are verified.",
+         {"run_id":ID, "criteria_revision":NOTION_REVISION, "batch_id":ID, "lease_id":{"type":"string","pattern":"^[0-9a-f]{48}$"},
+          "judgments":{"type":"array","minItems":1,"maxItems":BATCH_ROWS,"items":JUDGMENT_SCHEMA}},
+         ["run_id","criteria_revision","batch_id","lease_id","judgments"]),
+    tool("get_review_progress", "Read and display saved review counts, collection, subscriptions and Outputs status.", {"run_id":ID}, ["run_id"], True,
+         meta={"ui":{"resourceUri":"ui://job-search/review.html"}}),
+    tool("resume_review", "Activate or recover evaluation with the verified Notion revision. migrate=true explicitly creates a verified evaluation-only child, without collection.",
+         {"run_id":ID, "criteria_revision":NOTION_REVISION, "migrate":BOOL, "retry_paused":BOOL}, ["run_id","criteria_revision"]),
     tool("download_results","List validated final CSVs or return exact bytes in base64 pages with SHA256. Reassemble before delivery.",
          {"run_id":ID,"name":STR,"offset":INT},["run_id"],True),
 ]
+
+DASHBOARD_URI = "ui://job-search/review.html"
+DASHBOARD_MIME = "text/html;profile=mcp-app"
+INPUT_VALIDATORS = {t.name: Draft202012Validator(t.inputSchema) for t in TOOLS if t.name != "submit_review_batch"}
+submit_properties = next(t.inputSchema for t in TOOLS if t.name == "submit_review_batch")
+# Validate the transport envelope centrally. The strict item schema is applied
+# individually so valid judgments survive a malformed sibling.
+INPUT_VALIDATORS["submit_review_batch"] = Draft202012Validator({
+    **submit_properties, "properties": {**submit_properties["properties"],
+        "judgments": {k: v for k, v in submit_properties["properties"]["judgments"].items() if k != "items"}}})
+
+
+@server.list_resources()
+async def list_resources():
+    return [types.Resource(uri=DASHBOARD_URI, name="채용공고 평가 진행률", mimeType=DASHBOARD_MIME)]
+
+
+@server.read_resource()
+async def read_resource(uri):
+    if str(uri) != DASHBOARD_URI:
+        raise ValueError("Unknown dashboard resource")
+    return [ReadResourceContents(content=Path(__file__).with_name("review_dashboard.html").read_text(encoding="utf-8"),
+                                 mime_type=DASHBOARD_MIME, meta={"ui":{"csp":{"connectDomains":[],"resourceDomains":[]}}})]
+
 
 @server.list_tools()
 async def list_tools():
@@ -130,6 +171,33 @@ def call(name,a):
         return runner.validate_judgments(a["run_id"],a["judgments"])
     if name=="finalize_pipeline":
         return runner.enqueue(a["run_id"],"finalize",a["judgments"],notion_revision=a.get("notion_revision"))
+    if name == "get_judgment_schema":
+        return contract()
+    if name == "get_next_review_batch":
+        return runner.next_review_batch(a["run_id"], a["criteria_revision"], batch=a.get("batch_id"),
+                                       token=a.get("lease_id"), row_id=a.get("row_id"), offset=a.get("offset"))
+    if name == "submit_review_batch":
+        return runner.submit_review_batch(a["run_id"], a["criteria_revision"], a["batch_id"], a["lease_id"], a["judgments"])
+    if name == "resume_review":
+        return runner.resume_review(a["run_id"], a["criteria_revision"], migrate=a.get("migrate", False),
+                                    retry_paused=a.get("retry_paused", False))
+    if name == "get_review_progress":
+        status = runner.status(a["run_id"])
+        available = False
+        if status["status"] in {"complete","partial"}:
+            try:
+                available = sum(file["name"].endswith(".csv") for file in runner.outputs(a["run_id"], final=True)) == 2
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+        return {**(status.get("review") or runner.review_progress(a["run_id"])),
+                "run_status":status["status"], "workflow":status["workflow"],
+                "collection":status.get("progress"), "stages":status.get("harness", {}).get("steps", {}),
+                "extraction":{key: value for key, value in status.get("harness", {}).get("extraction", {}).items()
+                              if key in {"unique_rows", "pages", "page_gaps"}},
+                "review_subscription_active":status.get("review_subscription_active", False),
+                "continuation_subscription_active":status.get("review_continuation_subscription_active", False),
+                "total":(status.get("review") or {}).get("total", status.get("harness",{}).get("listing_rows")),
+                "csv_available":available}
     if name in {"get_review_batches","download_results"}:
         final=name=="download_results"
         if "name" not in a:
@@ -137,21 +205,44 @@ def call(name,a):
         return runner.read(a["run_id"],a["name"],a.get("offset",0),final)
     raise ValueError("Unknown tool")
 
-@server.call_tool()
+@server.call_tool(validate_input=False)
 async def call_tool(name,arguments):
     try:
-        result = await asyncio.to_thread(call,name,arguments or {})
-        return types.CallToolResult(content=[types.TextContent(type="text",text=json.dumps(result,ensure_ascii=False))])
-    except UploadError as exc:
+        args = arguments or {}
+        if name not in INPUT_VALIDATORS or not INPUT_VALIDATORS[name].is_valid(args):
+            raise ReviewError("INVALID_ARGUMENTS", "Check the tool input schema.")
+        result = await asyncio.to_thread(call,name,args)
+        return types.CallToolResult(content=[types.TextContent(type="text",text=json.dumps(result,ensure_ascii=False))],
+                                    structuredContent=result if name == "get_review_progress" else None)
+    except (UploadError, ReviewError) as exc:
         return types.CallToolResult(isError=True,content=[types.TextContent(type="text",text=json.dumps({"error":exc.code,"message":str(exc),**exc.details},ensure_ascii=False))])
+    except ValueError as exc:
+        fixes = {
+            "NOTION_REVISION_MISMATCH": "Use the original approved Notion fingerprint.",
+            "LEASE_EXPIRED_OR_INVALID": "Request the next available batch and use its own lease.",
+            "INVALID_EVIDENCE_OFFSET": "Use next_offset from the last evidence page.",
+            "REVIEW_EVIDENCE_CHANGED": "Stop review and verify the sealed evidence.",
+            "REVIEW_RETRY_BUDGET_EXHAUSTED": "Inspect review progress and the remaining paused rows.",
+        }
+        code = str(exc) if str(exc) in fixes else "INVALID_OPERATION"
+        return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=json.dumps(
+            {"error":code,"message":fixes.get(code, "Check the Run state and tool input.")}))])
     except Exception as exc:
-        import logging
         logging.getLogger("job-search").error("Tool %s failed (%s)", name, type(exc).__name__)
         return types.CallToolResult(isError=True,content=[types.TextContent(type="text",text="Job-search operation failed. Check status, arguments and operator logs. No success inferred.")])
 
 async def main():
-    async with stdio_server() as (read,write):
-        await server.run(read,write,server.create_initialization_options())
+    async def review_worker():
+        while True:
+            await asyncio.sleep(30)
+            await asyncio.to_thread(runner.reconcile_reviews)
+
+    worker = asyncio.create_task(review_worker())
+    try:
+        async with stdio_server() as (read,write):
+            await server.run(read,write,server.create_initialization_options())
+    finally:
+        worker.cancel()
 
 def create_http_app():
     from contextlib import asynccontextmanager
@@ -181,9 +272,11 @@ def create_http_app():
             try:
                 if time.monotonic() >= next_check:
                     runner.reconcile_events()
-                    runner.events.purge(time.time())
+                    if server.events_enabled:
+                        runner.events.purge(time.time())
+                    runner.reconcile_reviews()
                     next_check = time.monotonic() + 30
-                if runner.events.deliver_one():
+                if server.events_enabled and runner.events.deliver_one():
                     continue
             except Exception:
                 logging.getLogger("job-search").warning("Event dispatch deferred")
@@ -192,10 +285,8 @@ def create_http_app():
     @asynccontextmanager
     async def lifespan(_app):
         async with manager.run():
-            worker = None
-            if server.events_enabled:
-                worker = threading.Thread(target=dispatch, name="mcp-event-dispatch", daemon=True)
-                worker.start()
+            worker = threading.Thread(target=dispatch, name="mcp-workflow-dispatch", daemon=True)
+            worker.start()
             try:
                 yield
             finally:

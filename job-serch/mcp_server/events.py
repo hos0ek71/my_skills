@@ -28,6 +28,7 @@ DESCRIPTIONS = {
     "pipeline.review_ready": "Verified posting batches for this run are ready for review.",
     "pipeline.completed": "Verified result files for this run are available. The result may be partial.",
     "pipeline.failed": "This run stopped with a pipeline error.",
+    "review.continuation_ready": "A leased evaluation has unresolved rows and is ready for an approved follow-up.",
 }
 RUN_ID = {"type": "string", "pattern": "^[0-9a-f]{32}$"}
 PAYLOAD_TYPES = {
@@ -73,7 +74,7 @@ def validate_event(event):
     if (not isinstance(data, dict) or data.keys() != PAYLOAD_TYPES.keys()
             or not isinstance(data["run_id"], str) or not BATCH_ID.fullmatch(data["run_id"])
             or data["status"] not in PAYLOAD_TYPES["status"]["enum"]
-            or data["phase"] not in {"build", "collect", "pack", "outputs", "pipeline"}
+            or data["phase"] not in {"build", "collect", "pack", "outputs", "pipeline", "review"}
             or data["error_code"] not in {None, "RUN_INTERRUPTED", "PIPELINE_FAILED"}
             or type(data["state_version"]) is not int or data["state_version"] < 1
             or any(type(data[k]) is not bool for k in ("review_ready", "results_ready", "recoverable"))
@@ -273,7 +274,7 @@ class EventStore:
                     count = db.execute("SELECT count(*) FROM subscriptions WHERE enabled=1 AND expires>?", (now,)).fetchone()[0]
                     if count >= MAX_SUBSCRIPTIONS:
                         raise EventError(-32025, "ResourceExhausted", limit="subscriptions", max=MAX_SUBSCRIPTIONS)
-                if name == "pipeline.review_ready":
+                if name in {"pipeline.review_ready", "review.continuation_ready"}:
                     another = db.execute("""SELECT 1 FROM subscriptions WHERE owner=? AND run_id=?
                         AND name=? AND id<>? AND enabled=1 AND expires>?""", (self.owner, run_id, name, sub_id, now)).fetchone()
                     if another:
@@ -318,13 +319,13 @@ class EventStore:
             db.execute("DELETE FROM subscriptions WHERE id=? AND owner=?", (sub_id, self.owner))
         return {}
 
-    def active_review(self, run_id):
+    def active_review(self, run_id, name="pipeline.review_ready"):
         if self.owner is None or self.access(run_id) is None:
             return False
         with self.db() as db:
             return bool(db.execute("""SELECT 1 FROM subscriptions WHERE owner=? AND run_id=?
-                AND name='pipeline.review_ready' AND expires>? AND enabled=1""",
-                (self.owner, run_id, self.clock())).fetchone())
+                AND name=? AND expires>? AND enabled=1""",
+                (self.owner, run_id, name, self.clock())).fetchone())
 
     def delivery_status(self, run_id):
         with self.db() as db:
@@ -415,5 +416,5 @@ class OfflineEventIndex:
     def record(self, _events):
         pass
 
-    def active_review(self, _run_id):
+    def active_review(self, _run_id, _name="pipeline.review_ready"):
         return False

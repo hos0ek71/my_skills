@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 import uuid
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
 from stage_inputs import (BATCH_ID, MAX_FILES, MAX_FILE, MAX_TOTAL, StageError,
                           UnsettledFile, load_staged, private_dir, read_regular,
                           stamp, write_private)
@@ -31,6 +32,7 @@ sys.path.insert(0, str(ROOT / "rank-companies/scripts"))
 from safe_http import PinnedHTTPSConnection, public_address
 from events import EventStore, OfflineEventIndex, iso
 from progress import collect_progress
+from review_flow import ReviewError, ReviewWorkflow
 MAX_RUNS = 20
 
 def sha(data):
@@ -139,7 +141,7 @@ def download(file, hosts, limit):
         raise UploadError("FILE_SIZE_LIMIT", "File is empty or exceeds the size limit.")
     return data
 
-class Runner:
+class Runner(ReviewWorkflow):
     def __init__(self, root, hosts, fetch=download, harness=HARNESS, *, inbox=None, settle_seconds=3,
                  event_owner=None, event_hosts=()):
         self.root = private_dir(Path(root).expanduser().absolute(), create=True)
@@ -162,6 +164,7 @@ class Runner:
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.lock = threading.RLock()
         self.active_children = {}
+        self.review_material_cache = OrderedDict()
         try:
             self.events = EventStore(self.root, event_owner, self.event_access, hosts=event_hosts)
         except (OSError, ValueError, sqlite3.Error):
@@ -173,8 +176,12 @@ class Runner:
             if state["status"] in {"running", "queued", "uploading"}:
                 if not self.recover_finished_phase(p, state):
                     state.update(status="failed", error="RUN_INTERRUPTED")
+                    if state.get("phase") == "finalize" and self.review_queue(p).path.exists():
+                        save(p / "state.json", state)
+                        continue
                 self.publish_state(p, state)
         self.reconcile_events()
+        self.reconcile_reviews(interrupted=True)
 
     def event_access(self, run_id):
         try:
@@ -206,12 +213,12 @@ class Runner:
         except Exception:
             return False
 
-    def publish_state(self, path, state):
+    def publish_state(self, path, state, *, explicit_event=None):
         # Atomic state document is the journal. SQLite is a derived delivery index.
         status = state["status"]
         state["state_version"] = state.get("state_version", 0) + 1
         try:
-            event = self.transition_event(path, state)
+            event = explicit_event or self.transition_event(path, state)
         except (OSError, ValueError, TypeError, KeyError):
             logging.getLogger("job-search").warning("Run transition metadata was unavailable for Events")
             event = None
@@ -389,7 +396,14 @@ class Runner:
             raise UploadError("UPLOAD_FAILED", "Upload failed before execution; inspect operator logs.", run_id=p.name) from None
 
     def state(self, p):
-        return json.loads(read_regular(p / "state.json", 256 * 1024, owned=True))
+        # Atomic replacement can unlink the opened inode before fstat. A fresh
+        # read still enforces ownership, regular-file and hard-link checks.
+        for attempt in range(3):
+            try:
+                return json.loads(read_regular(p / "state.json", 256 * 1024, owned=True))
+            except StageError:
+                if attempt == 2:
+                    raise
 
     def health(self):
         packages = {}
@@ -411,7 +425,7 @@ class Runner:
                 "default_observed_azure_host_count": len(OBSERVED_AZURE_FILE_HOSTS),
                 "file_host_policy_version": 2,
                 "network_verified": False, "deployment": "single-tenant prototype",
-                "upload_protocol": "file-object-v2", "diagnostics_version": 10,
+                "upload_protocol": "file-object-v2", "diagnostics_version": 11, "review_protocol": "leased-review-v1",
                 "events_transport_enabled": self.events.owner is not None,
                 "inbox_protocol": "local-inbox-v2" if self.inbox else None,
                 "local_staging_protocol": "local-snapshot-v1",
@@ -460,6 +474,7 @@ class Runner:
         if self.events.owner is not None:
             try:
                 state["review_subscription_active"] = self.events.active_review(run_id)
+                state["review_continuation_subscription_active"] = self.events.active_review(run_id, "review.continuation_ready")
                 state["event_deliveries"] = self.events.delivery_status(run_id)
             except sqlite3.Error:
                 state["review_subscription_active"] = False
@@ -522,6 +537,11 @@ class Runner:
             if draft:
                 state["judgment_progress"] = {"saved": len(draft), "row_ids": [x["row_id"] for x in draft]}
         state["run_id"] = run_id
+        if self.review_queue(p).path.exists():
+            try:
+                state["review"] = self.review_progress(run_id)
+            except (OSError, ValueError, sqlite3.Error):
+                state["review"] = {"activated": True, "state": "unavailable"}
         state["workflow"] = self.next_action(state)
         return state
 
@@ -534,7 +554,11 @@ class Runner:
         elif status in {"queued","running","uploading"}:
             action = "advance_pipeline"
         elif status == "awaiting_judgments" or h.get("can_retry_finalize"):
-            action = "review_and_submit_judgments"
+            review = state.get("review", {}).get("state")
+            action = {"reviewing":"get_review_progress", "review_paused":"resume_review",
+                      "finalization_failed":"resume_review", "review_completed":"resume_review",
+                      "review_waiting_client":"get_next_review_batch", "review_retry_pending":"get_next_review_batch",
+                      "unavailable":"inspect_execution_log"}.get(review, "review_and_submit_judgments")
         elif h.get("can_repair_pack") or h.get("can_retry_collect"):
             action = "advance_pipeline"
         elif status in {"complete","partial"}:
@@ -542,7 +566,7 @@ class Runner:
         else:
             action = "inspect_execution_log"
         return {"next_action":action, "server_terminal":status in {"complete","partial"},
-                "delivery_verified":False, "requires_client":action in {"review_and_submit_judgments","download_and_verify","inspect_execution_log"},
+                "delivery_verified":False, "requires_client":action in {"review_and_submit_judgments","download_and_verify","inspect_execution_log","get_next_review_batch","resume_review","get_review_progress"},
                 "blocked":status=="failed" and action=="inspect_execution_log"}
 
     def advance(self, run_id, judgments=None, wait_seconds=8, *, merge_judgments=False,
@@ -800,6 +824,8 @@ class Runner:
             raise UploadError("INVALID_JUDGMENTS", "Correct all listed errors and resubmit.", errors=result["errors"])
         p = self.path(run_id)
         draft = p / "judgment-draft.json"
+        if self.review_queue(p).path.exists():
+            raise ReviewError("USE_REVIEW_QUEUE", "Submit judgments to the active leased review queue.")
         previous = self.judgment_draft(draft)
         merged = {item["row_id"]: item for item in previous}
         merged.update((item["row_id"], item) for item in judgments)
@@ -844,7 +870,7 @@ class Runner:
         if state.get("notion_revision") and state["notion_revision"] != revision:
             raise UploadError("NOTION_REVISION_MISMATCH", "Re-read the approved Notion evidence and verify its fingerprint before judging.")
 
-    def enqueue(self, run_id, phase, judgments=None, *, notion_revision=None):
+    def enqueue(self, run_id, phase, judgments=None, *, notion_revision=None, managed_review=False):
         with self.lock:
             p = self.path(run_id)
             s = self.state(p)
@@ -871,6 +897,8 @@ class Runner:
                 s.setdefault("retries", {})[step] = 1
                 args = ["start", "--resume", "--out", str(p / "work")]
             elif phase == "finalize":
+                if not managed_review and self.review_queue(p).path.exists():
+                    raise ReviewError("USE_REVIEW_QUEUE", "The active review queue automatically starts Outputs.")
                 self.check_notion_revision(s, notion_revision)
                 if s["status"] not in {"awaiting_judgments","failed"} or not isinstance(judgments,list):
                     raise ValueError("Finalize requires completed start and judgments array")
@@ -884,6 +912,8 @@ class Runner:
                         write_private(archive, previous)
                 save(p/"judgments.json", judgments)
                 args = ["finalize","--out",str(p/"work"),"--judgments",str(p/"judgments.json"),"--guro-estimate"]
+                if managed_review:
+                    args.append("--managed-outputs")
             else:
                 raise ValueError("Invalid phase")
             s.pop("error",None)
@@ -949,7 +979,13 @@ class Runner:
             for x in paths:
                 if sha(x.read_bytes())!=m["steps"]["pack"]["artifacts"].get(str(x.resolve())):
                     raise ValueError("Review batch hash mismatch")
-        return [{"name":str(x.relative_to(work)),"bytes":x.stat().st_size,"sha256":sha(x.read_bytes())} for x in paths]
+        rows = {}
+        if final:
+            rows = dict(zip(m["result"]["paths"],
+                            (m["result"].get("ranking_rows", m["result"].get("total")),
+                             m["result"].get("evidence_rows"))))
+        return [{"name":str(x.relative_to(work)),"bytes":x.stat().st_size,"sha256":sha(x.read_bytes()),
+                 **({"rows":rows[str(x)]} if rows.get(str(x)) is not None else {})} for x in paths]
 
     def read(self,run_id,name,offset=0,final=False):
         import base64

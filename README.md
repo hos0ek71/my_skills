@@ -2,13 +2,13 @@
 
 개인 AI 에이전트용 스킬과 실행 하네스를 관리하는 저장소. AI의 비정형 판단과 Python의 결정적 실행·검증을 분리하여 채용공고 검색 및 지원서 작성 업무의 재현성을 높인다.
 
-**Job Search MCP v10** · Mac 전용 입력 폴더와 검증된 Python 하네스 · [운영 가이드](job-serch/mcp_server/README.md) · [v10 설계와 검증](job-serch/PIPELINE-V10.md) · [수집 성능과 운영](job-serch/COLLECTOR-PERFORMANCE.md)
+**Job Search MCP v11** · Mac 전용 입력 폴더와 검증된 Python 하네스 · [운영 가이드](job-serch/mcp_server/README.md) · [v10 설계와 검증](job-serch/PIPELINE-V10.md) · [수집 성능과 운영](job-serch/COLLECTOR-PERFORMANCE.md) · [v11 평가 오케스트레이터](job-serch/EVALUATION-V11.md)
 
 ## 이 저장소의 앱
 
 | 앱 | 실행 위치 | 문서 |
 | --- | --- | --- |
-| Job Search MCP v10 | Mac 로컬 + OpenAI Secure MCP Tunnel | 이 문서 |
+| Job Search MCP v11 | Mac 로컬 + OpenAI Secure MCP Tunnel | 이 문서 |
 | 운동 기록 앱 | Vercel (ChatGPT 앱 + 웹앱) · Neon · Clerk | [workout-mcp/README.md](workout-mcp/README.md) |
 
 ## 핵심 기능
@@ -29,7 +29,7 @@ flowchart TD
     N["Notion: 지원 이력 / 취업 기준 / 프로젝트"] -->|"전체 view 우선 조회"| C
     C <-->|"MCP 호출 / 응답"| T["OpenAI Secure MCP Tunnel"]
     subgraph Local["MacBook: 로컬 실행 환경"]
-        TC["tunnel-client"] <-->|stdio| S["MCP server.py: 17개 도구"]
+        TC["tunnel-client"] <-->|stdio| S["MCP server.py: 22개 도구"]
         S --> R["runner.py: 상태 머신 / 단일 작업 큐"]
         R --> H["Python harness/run.py"]
         H --> B["Build: HTML 추출 / 지원 이력 제외"]
@@ -91,7 +91,7 @@ tunnel-client doctor --profile job-search
 tunnel-client run --profile job-search
 ```
 
-[ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 터널을 등록하고 도구 17개를 확인한다. 무해한 테스트 HTML로 파일 전송을 검증한다. v6부터 기본 ChatGPT 파일 호스트 정책을 사용하며 `JOB_SEARCH_FILE_HOSTS`는 검증된 정확한 호스트로 기본 정책을 대체할 때만 설정한다. v7은 실제 첨부 전달에서 관찰된 Azure 계정 한 개를 정확한 호스트로 추가하며 Azure 전체 또는 접두사 패턴은 허용하지 않는다. 기존 수동 설정이 있다면 제거하고 터널을 재시작한다. API 키·서명된 URL·실제 Notion 데이터를 Git에 기록하지 않는다.
+[ChatGPT 앱 설정](https://chatgpt.com/#settings/Connectors)에서 터널을 등록하고 도구 22개를 확인한다. 무해한 테스트 HTML로 파일 전송을 검증한다. v6부터 기본 ChatGPT 파일 호스트 정책을 사용하며 `JOB_SEARCH_FILE_HOSTS`는 검증된 정확한 호스트로 기본 정책을 대체할 때만 설정한다. v7은 실제 첨부 전달에서 관찰된 Azure 계정 한 개를 정확한 호스트로 추가하며 Azure 전체 또는 접두사 패턴은 허용하지 않는다. 기존 수동 설정이 있다면 제거하고 터널을 재시작한다. API 키·서명된 URL·실제 Notion 데이터를 Git에 기록하지 않는다.
 
 ## 빠른 실행 / 업데이트
 
@@ -116,7 +116,7 @@ unset JOB_SEARCH_FILE_HOSTS
 tunnel-client run --profile job-search
 ```
 
-다른 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 준비 상태를 확인한다. 앱의 도구 목록을 새로고침하고 별도 설치한 스킬도 최신 버전으로 갱신한다. ChatGPT에서 `diagnostics_version: 10`, `file_host_policy_version: 2`, `file_host_policy: chatgpt-default` 및 도구 17개 인식을 확인한다.
+다른 터미널에서 `curl -fsS http://127.0.0.1:8080/readyz`로 준비 상태를 확인한다. 앱의 도구 목록을 새로고침하고 별도 설치한 스킬도 최신 버전으로 갱신한다. ChatGPT에서 `diagnostics_version: 11`, `file_host_policy_version: 2`, `file_host_policy: chatgpt-default` 및 도구 22개 인식을 확인한다.
 
 ## 매번 실행
 
@@ -126,11 +126,11 @@ tunnel-client run --profile job-search
 
 스킬은 기본적으로 전용 폴더의 전체 HTML을 선택한다. 새 파일만 요청하면 완료 기록이 없는 입력으로 범위를 좁힌다. 선택 범위를 확인한 뒤, 필요한 경우 연결된 Notion 세 자료를 조회한 뒤 `begin_inbox_pipeline`을 호출한다. Python이 파일 검증, 스냅샷, 파싱, 중복 제거, 상세 수집과 CSV 생성을 담당한다. ChatGPT는 실제 자료를 읽고 판정을 제출한다. 계속 진행 중이면 이후 동일 Run을 재개한다. 결과 CSV는 Mac 작업 폴더에 생성되며, 채팅 파일 첨부는 클라이언트가 정확한 원본 바이트를 복원해 파일로 제공할 수 있을 때 사용한다.
 
-v8 staged batch와 기존 ChatGPT 첨부도 사용할 수 있다. 설정, 전체 17개 도구 계약, 실패 시 처리 방법은 [MCP 운영 가이드](job-serch/mcp_server/README.md)를 참고한다.
+v8 staged batch와 기존 ChatGPT 첨부도 사용할 수 있다. 설정, 전체 22개 도구 계약, 실패 시 처리 방법은 [MCP 운영 가이드](job-serch/mcp_server/README.md)를 참고한다.
 
 ## Work에서 이벤트로 이어서 실행
 
-v10은 이미 인증된 Streamable HTTP 연결에 Work 이벤트 구독을 제공한다. 최초 OAuth 및 Secure MCP Tunnel 설정, 플러그인 새로고침과 Work 승인 절차는 [운영 가이드](job-serch/mcp_server/README.md#work의-최초-설정)를 참고한다. 일반 채팅은 기존 17개 도구를 사용한다. [이벤트 설계와 운영 검증 범위](job-serch/PIPELINE-V10.md)
+v10에서 도입한 Events는 인증된 Streamable HTTP 연결에 Work 이벤트 구독을 제공한다. 최초 OAuth 및 Secure MCP Tunnel 설정, 플러그인 새로고침과 Work 승인 절차는 [운영 가이드](job-serch/mcp_server/README.md#work의-최초-설정)를 참고한다. 일반 채팅에서도 평가 임대와 저장 도구를 사용한다. 이벤트로 시작되는 후속 실행에는 Work 구독이 필요하다. [이벤트 설계와 운영 검증 범위](job-serch/PIPELINE-V10.md)
 
 ## 데이터 저장 구조
 

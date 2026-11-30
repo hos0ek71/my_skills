@@ -1,4 +1,4 @@
-# Job Search MCP v10 운영 가이드
+# Job Search MCP v11 운영 가이드
 
 ## 처음 한 번
 
@@ -10,7 +10,7 @@ mkdir -m 700 -p ~/Downloads/job-search-inputs
 
 전용 폴더를 바꿀 때만 서버 시작 환경에 `JOB_SEARCH_INBOX`를 설정한다. 자신이 소유한 비공개 폴더를 사용한다. 기본 폴더와 서버 데이터 경로를 웹이나 다른 사용자에게 직접 공개하지 않는다. 터널에서 연결을 보호해야 하며 서버 자체에는 작업별 인증이나 다중 사용자 인가가 없다.
 
-서버를 업데이트하면 재시작한 뒤 ChatGPT의 커스텀 MCP 연결에서 Refresh를 실행한다. 스킬 패키지도 설치 방식에 맞게 갱신한다. 새 채팅에서 `health_check`의 `diagnostics_version=10`, `inbox_protocol=local-inbox-v2`과 `inspect_input_folder`, `begin_inbox_pipeline`, `replay_pipeline`을 확인한다. [OpenAI 연결과 도구 갱신 문서](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+서버를 업데이트하면 재시작한 뒤 ChatGPT의 커스텀 MCP 연결에서 Refresh를 실행한다. 스킬 패키지도 설치 방식에 맞게 갱신한다. 새 채팅에서 `health_check`의 `diagnostics_version=11`, `inbox_protocol=local-inbox-v2`과 `inspect_input_folder`, `begin_inbox_pipeline`, `replay_pipeline`을 확인한다. [OpenAI 연결과 도구 갱신 문서](https://developers.openai.com/plugins/deploy/connect-chatgpt)
 
 ## 매번 실행
 
@@ -72,7 +72,7 @@ Mac에서 `~/.job-search-mcp/<run_id>/work/`의 순위·근거 CSV를 열 수 �
    | `JOB_SEARCH_OAUTH_SCOPE` | 승인할 scope. 기본값 `job-search` |
    | `JOB_SEARCH_EVENT_CALLBACK_HOSTS` | 필요할 때 설정하는 확인된 callback 호스트의 쉼표 구분 목록 |
 3. 기존 Secure MCP Tunnel 또는 권한 있는 검증용 프로필의 `mcp.server_urls`에서 main 채널을 `http://127.0.0.1:8787/mcp`로 연결한다. 기존 런타임 키는 터널 프로세스에서 사용한다. 터널 문서의 Streamable HTTP 및 OAuth 발견 흐름을 따른다. 같은 터널의 운영 프로세스와 시험 프로세스를 동시에 실행하지 않는다.
-4. ChatGPT에서 같은 터널과 OAuth 연결을 구성하고 도구·이벤트를 Rescan 또는 Refresh한다. `health_check`에서 `diagnostics_version=10`, `events_transport_enabled=true`와 동일한 도구 17개를 확인하고 플러그인 상세에서 이벤트 4개를 확인한다. 패키지 스킬은 0.3.0을 사용한다. [OpenAI 연결 및 테스트](https://developers.openai.com/plugins/deploy/connect-chatgpt) · [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) · [ChatGPT MCP 인증](https://developers.openai.com/plugins/build/auth)
+4. ChatGPT에서 같은 터널과 OAuth 연결을 구성하고 도구·이벤트를 Rescan 또는 Refresh한다. `health_check`에서 `diagnostics_version=11`, `events_transport_enabled=true`와 도구 22개를 확인하고 플러그인 상세에서 이벤트 5개를 확인한다. 패키지 스킬은 0.4.0을 사용한다. [OpenAI 연결 및 테스트](https://developers.openai.com/plugins/deploy/connect-chatgpt) · [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) · [ChatGPT MCP 인증](https://developers.openai.com/plugins/build/auth)
 
 ## Work에서 실행
 
@@ -100,3 +100,20 @@ notion_revision = hashlib.sha256(encoded).hexdigest()
 ## 수집 성능과 기업 조사
 
 기본 Collect는 공고 본문만 수집한다. 필요한 기업은 검증된 Run에서 명시한 row_id로 별도 조사한다. 진행률은 사이트별 처리 상태와 이번 시도의 캐시 재사용 건수를 함께 표시한다. CLI의 기업 조사, 프로파일링, 재개와 오프라인 벤치마크는 [수집 성능 보고서](../COLLECTOR-PERFORMANCE.md)를 참고한다.
+
+
+## v11 평가 임대와 복구
+
+`health_check.review_protocol=leased-review-v1`에서 평가 큐를 사용할 수 있다. 승인된 Notion 기준의 전체 조회와 지문 계산은 기존 스킬을 따른다. 새 Work Run에는 시작 전에 같은 Run ID로 `pipeline.review_ready`와 `review.continuation_ready`를 구독한다. 결과 전달을 승인했다면 `pipeline.completed`도 구독한다. 일반 채팅은 같은 평가 도구로 저장된 작업부터 이어갈 수 있다.
+
+| 도구 | 계약 |
+| --- | --- |
+| `get_judgment_schema` | 각 판정·점수·근거의 공통 스키마와 예제 |
+| `get_next_review_batch` | 미평가 행을 배정. 배치·임대·행·offset으로 큰 본문의 다음 페이지 조회 |
+| `submit_review_batch` | 정상 판정 보존, 오류 행과 수정 정보 반환, 최종 행 이후 Outputs 예약 |
+| `get_review_progress` | 저장·미평가·배정·실패·CSV 상태 읽기. 지원 호스트에서 대시보드 표시 |
+| `resume_review` | 기존 기준으로 활성화·복구. `migrate=true`는 원본을 보존하고 검증된 연결 Run 생성 |
+
+기존 17개 도구는 남아 있다. 평가 큐가 활성화된 Run의 판정은 해당 큐로 제출한다. `download_results`는 서버가 검증한 CSV의 정확한 바이트를 제공한다. ChatGPT의 사용자 다운로드 여부를 서버가 확인할 수 있는 신호는 없다.
+
+이 저장소와 확인한 운영 디렉터리에는 `start.sh`가 없다. 기존 HTTP 또는 stdio 진입점이 평가 SQLite 및 복구를 자동으로 준비한다. 운영 터널 설정과 실행 중인 프로세스는 유지하고, 배포를 승인했을 때만 새 체크아웃에서 기존 실행 방식을 사용한다. [v11 설계 및 검증](../EVALUATION-V11.md)

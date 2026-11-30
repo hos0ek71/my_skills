@@ -12,6 +12,8 @@ import csv
 from datetime import date, datetime, timezone
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 import re
 import subprocess
@@ -46,11 +48,25 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def save_json(path, data):
+def save_json(path, data, *, durable=False):
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with tmp.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        if durable:
+            handle.flush()
+            os.fsync(handle.fileno())
     tmp.replace(path)
+    if durable:
+        sync_dir(path.parent)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def read_json(path):
@@ -236,7 +252,7 @@ def verify_outputs(paths, rows, scope):
         raise GateError("순위권 순위 번호 불연속")
     if any(float(r.get("사실확인률") or 0) < 50 for r in ranked):
         raise GateError("사실 확인률이 50% 미만인 순위권 공고 존재")
-    return {"total": len(ranks), "ranked": len(ranked),
+    return {"total": len(ranks), "ranking_rows": len(ranks), "evidence_rows": len(proof), "ranked": len(ranked),
             "zones": {zone: sum(r["구간"] == zone for r in ranks)
                       for zone in sorted({r["구간"] for r in ranks})}}
 
@@ -461,6 +477,59 @@ def validate_finalization(work, state, judgments, checked_date, use_guro=False, 
     return errors
 
 
+def publish_managed_pair(work, state):
+    publication = state["output_publication"]
+    source = Path(publication["staging"])
+    if source.parent != work or not re.fullmatch(r"\.evaluation-output-[A-Za-z0-9_]+", source.name) or source.is_symlink():
+        raise GateError("Invalid managed staging directory")
+    paths = [work / name for name in publication["names"]]
+    if (len(paths) != 2 or any(path.parent != work or path.is_symlink() for path in paths)
+            or not paths[0].name.startswith("순위_") or not paths[1].name.startswith("근거_")):
+        raise GateError("Invalid managed output names")
+    for target in paths:
+        candidate = source / target.name
+        checksum = publication["digests"][target.name]
+        if target.exists():
+            verify_hashes({str(target): checksum}, "published output")
+            continue
+        verify_hashes({str(candidate): checksum}, "staged output")
+        candidate.rename(target)
+    sync_dir(work)
+    return paths
+
+
+def finish_output_manifest(work, state, judgments, posts, result):
+    state["judgments_sha256"] = digest(judgments)
+    state["judgments_path"] = str(judgments.resolve())
+    extraction = state.get("extraction", {})
+    missing_input = extraction.get("page_gaps") or any(
+        item["status"] not in {"ok", "empty"} for item in extraction.get("files", []))
+    state["status"] = ("complete" if not missing_input and all(p["status"] in REVIEWABLE for p in posts.values())
+                       else "partial")
+    state["result"] = result
+    state["finished"] = now()
+    save_json(work / "manifest.json", state, durable="output_publication" in state)
+
+
+def recover_managed_outputs(work, state, judgments):
+    publication = state.get("output_publication")
+    step = state.get("steps", {}).get("outputs", {})
+    if not publication or step.get("exit_code") != 0:
+        return False
+    preflight(state)
+    if digest(judgments) != publication["judgments_sha256"]:
+        raise GateError("Managed judgments checksum mismatch")
+    rows = listing(work / "채용공고.csv", allow_empty=bool(state.get("extraction")))
+    posts, _ = collected(work, rows)
+    verify_judgments(judgments, posts)
+    rank, proof = publish_managed_pair(work, state)
+    result = verify_outputs((rank, proof), rows, state["scope"])
+    result["paths"] = [str(rank), str(proof)]
+    step.update(status="verified", finished=now(), artifacts=artifact_hashes((rank, proof)))
+    finish_output_manifest(work, state, judgments, posts, result)
+    return True
+
+
 def finalize(args):
     work = args.out.resolve()
     manifest_path = work / "manifest.json"
@@ -485,9 +554,11 @@ def finalize(args):
         state.setdefault("recovery", []).append({"at":now(),"stage":"outputs","previous_step":state["steps"]["outputs"]})
     state["status"] = "running"
     save_json(manifest_path,state)
+    managed = getattr(args, "managed_outputs", False)
+    output_dir = Path(tempfile.mkdtemp(prefix=".evaluation-output-", dir=work)) if managed else work
     argv = [sys.executable, "-I", str(OUTPUT), str(work / "채용공고.csv"),
             str(work), str(args.judgments.resolve()), "--date", args.date.isoformat(),
-            "--out-dir", str(work), "--notion-scope", state["scope"]]
+            "--out-dir", str(output_dir), "--notion-scope", state["scope"]]
     if args.guro_estimate:
         argv.append("--guro-estimate")
     if args.weights:
@@ -497,23 +568,28 @@ def finalize(args):
         step = state["steps"]["outputs"]
         data = json.loads(step.get("stdout_tail") or "{}")
         rank, proof = Path(data["ranking"]), Path(data["evidence"])
-        if rank.parent.resolve() != work or proof.parent.resolve() != work:
+        if any(p.parent.resolve() != output_dir or p.is_symlink() for p in (rank, proof)):
             raise GateError("결과가 작업 폴더 밖에 만들어졌습니다")
         result.update(verify_outputs((rank, proof), rows, state["scope"]))
+        if managed:
+            if any((work / p.name).exists() for p in (rank, proof)):
+                raise GateError("Managed output name is already in use")
+            for path in (rank, proof):
+                with path.open("rb") as handle:
+                    os.fsync(handle.fileno())
+            sync_dir(output_dir)
+            state["output_publication"] = {
+                "staging": str(output_dir), "names": [rank.name, proof.name],
+                "digests": {p.name: digest(p) for p in (rank, proof)},
+                "judgments_sha256": digest(args.judgments),
+            }
+            save_json(manifest_path, state, durable=True)
+            rank, proof = publish_managed_pair(work, state)
         result["paths"] = [str(rank), str(proof)]
         return [rank, proof]
 
     command(state, OUTPUT, "outputs", argv, check_result)
-    state["judgments_sha256"] = digest(args.judgments)
-    state["judgments_path"] = str(args.judgments.resolve())
-    extraction = state.get("extraction", {})
-    missing_input = extraction.get("page_gaps") or any(
-        item["status"] not in {"ok", "empty"} for item in extraction.get("files", []))
-    state["status"] = ("complete" if not missing_input and all(p["status"] in REVIEWABLE for p in posts.values())
-                       else "partial")
-    state["result"] = result
-    state["finished"] = now()
-    save_json(manifest_path, state)
+    finish_output_manifest(work, state, args.judgments, posts, result)
     print(json.dumps({"status": state["status"], "result": result,
                       "collection": counts, "manifest": str(manifest_path)}, ensure_ascii=False))
 
@@ -537,6 +613,7 @@ def main():
     final.add_argument("--judgments", type=Path, required=True)
     final.add_argument("--date", type=date.fromisoformat, default=date.today())
     final.add_argument("--guro-estimate", action="store_true")
+    final.add_argument("--managed-outputs", action="store_true", help=argparse.SUPPRESS)
     final.add_argument("--weights", type=Path)
     status = sub.add_parser("status", help="read last manifest without executing")
     status.add_argument("--out", type=Path, required=True)
