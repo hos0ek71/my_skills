@@ -2,12 +2,33 @@
 
 import argparse
 import json
+import os
 import re
 import shutil
 import tempfile
 from html.parser import HTMLParser
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
+
+
+MAX_HTML_BYTES = 4 * 1024**2
+MAX_POSTER_BYTES = 20 * 1024**2
+MAX_PIXELS = 24_000_000
+MAX_TILES = 24
+TILE_HEIGHT = 1400
+TILE_STEP = TILE_HEIGHT - 160
+
+
+def read_bounded(path, limit):
+    if not path.is_file():
+        raise ValueError(f"expected a regular input file: {path.name}")
+    with path.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size <= limit:
+            data = stream.read(limit + 1)
+            if len(data) <= limit:
+                return data
+    raise ValueError(f"{path.name} exceeds the {limit} byte limit")
 
 
 def srcset_urls(value):
@@ -90,22 +111,32 @@ class MediaParser(HTMLParser):
 def poster_tiles(source, out):
     from PIL import Image, ImageOps
 
-    height, overlap = 1400, 160
+    data = read_bounded(source, MAX_POSTER_BYTES)
+    try:
+        image = Image.open(BytesIO(data))
+    except Image.DecompressionBombError as exc:
+        raise ValueError("poster exceeds the pixel limit") from exc
+    with image:
+        if image.width * image.height > MAX_PIXELS:
+            raise ValueError(f"poster exceeds the {MAX_PIXELS} pixel limit")
+        poster = ImageOps.exif_transpose(image)
+        count = 1 + (max(0, poster.height - TILE_HEIGHT) + TILE_STEP - 1) // TILE_STEP
+        if count > MAX_TILES:
+            raise ValueError(f"poster needs {count} tiles; tile limit is {MAX_TILES}")
+        if poster.mode not in {"1", "L", "P", "RGB", "RGBA"}:
+            poster = poster.convert("RGB")
+
     out.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="poster-", dir=out)).resolve()
     tiles = []
     try:
-        with Image.open(source) as image:
-            poster = ImageOps.exif_transpose(image)
-            if poster.mode not in {"1", "L", "P", "RGB", "RGBA"}:
-                poster = poster.convert("RGB")
-            for top in range(0, poster.height, height - overlap):
-                bottom = min(top + height, poster.height)
+        with poster:
+            for index in range(count):
+                top = index * TILE_STEP
+                bottom = min(top + TILE_HEIGHT, poster.height)
                 path = directory / f"tile-{len(tiles) + 1:03}.png"
                 poster.crop((0, top, poster.width, bottom)).save(path)
                 tiles.append({"path": str(path), "top": top, "bottom": bottom})
-                if bottom == poster.height:
-                    break
     except Exception:
         shutil.rmtree(directory)
         raise
@@ -123,15 +154,18 @@ def main():
     poster.add_argument("file", type=Path)
     poster.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    if args.command == "sources":
-        if not web_url("", args.base_url):
-            parser.error("--base-url requires an absolute HTTP(S) URL")
-        media = MediaParser(args.base_url)
-        media.feed(args.file.read_text(encoding=args.encoding))
-        media.close()
-        result = media.result()
-    else:
-        result = poster_tiles(args.file, args.out)
+    try:
+        if args.command == "sources":
+            if not web_url("", args.base_url):
+                parser.error("--base-url requires an absolute HTTP(S) URL")
+            media = MediaParser(args.base_url)
+            media.feed(read_bounded(args.file, MAX_HTML_BYTES).decode(args.encoding))
+            media.close()
+            result = media.result()
+        else:
+            result = poster_tiles(args.file, args.out)
+    except (OSError, ValueError, LookupError) as exc:
+        parser.exit(2, f"{args.command}: {exc}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

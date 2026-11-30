@@ -1,6 +1,6 @@
 # 회사별 지원동기 · ChatGPT 웹
 
-공고 URL을 보내면 채용 법인·직무와 회사의 사업·인재상을 조사하고, 연결된 Notion에서 맞는 프로젝트 경험을 찾아 **자기소개서용 지원동기와 이력서용 2~3문장**을 같은 채팅 표에 작성한다. 회사마다 어떤 출처를 사용했는지 함께 보여 준다. 기존 `resume-forme/job_pipeline`의 회사 조사, 경험 매칭, 두 글의 사실 대조를 웹 대화에 옮겼다.
+공고 URL을 보내면 채용 법인·직무와 회사의 사업·인재상을 조사하고, 연결된 Notion에서 맞는 프로젝트 경험을 찾아 **공고·직무별로 자기소개서용 지원동기와 이력서용 2~3문장**을 같은 채팅 표에 작성한다. 같은 회사의 공고라도 ID나 직무가 다르면 각각 받는다. 원래 job_pipeline의 [지원동기 작성 가이드](skills/job-motivation/references/motivation-guide.md)를 신규 작성과 기존 문안 수정에 사용한다.
 
 ## 처음 한 번
 
@@ -14,7 +14,7 @@ GitHub에서 버전을 관리하는 워크스페이스는 ZIP 업로드 대신 *
 
 > @회사별 지원동기 [채용공고 URL]
 
-여러 회사는 URL을 한 줄에 하나씩 보낸다. 자기소개서 문항이나 글자 수 제한이 있으면 같이 적는다. 첫 실행에서 Notion 경로가 불명확하면 다음처럼 지정할 수 있다.
+공고 URL을 한 줄에 하나씩 보낸다. 자기소개서 문항이나 글자 수 제한이 있으면 같이 적는다. 기존 문안을 수정할 때는 원문과 바꿀 범위를 함께 보낸다. 첫 실행에서 Notion 경로가 불명확하면 다음처럼 지정할 수 있다.
 
 > 내 경험은 연결된 Notion의 [경력 페이지 링크]와 [프로젝트 페이지 링크]에서 확인해 줘. 이 공고는 자기소개서 지원동기를 500자 이내로 써 줘. [채용공고 URL]
 
@@ -27,13 +27,25 @@ GitHub에서 버전을 관리하는 워크스페이스는 ZIP 업로드 대신 *
 
 웹 검색·이미지 열람·Notion 조회는 해당 ChatGPT 대화에 제공된 도구를 사용한다. 긴 포스터를 첨부하면 코드를 쓸 수 있는 환경에서는 원래 폭의 이미지로 나눠 읽을 수 있다. 한 회사에서 자료가 더 필요해도 다른 회사의 완성본은 같은 응답에서 확인할 수 있다.
 
+응답 끝에는 공고·사업·경험의 검증 상태와 입력·중복·완료·보류·실패 건수가 표시된다. 공통 Notion 자료는 한 번 읽고 실제 열람한 행·페이지와 개인 기여의 제한을 기록한다. 공고마다 같은 행을 다시 인용해도 조회 수는 그대로다.
+
 ## 패키지 검증과 재생성
 
-저장소 루트에서 실행한다. 테스트의 이미지 검증에는 Pillow가 필요하다.
+저장소 루트에서 실행한다. Pillow는 이미지 테스트, python-docx는 기존 Job Pipeline 회귀 테스트에 사용한다. 원본 가이드가 바뀌면 아래 `cp`로 배포용 사본을 동기화한다.
 
 ```bash
-python3 -m unittest discover -s plugins/tests -v
+cp resume-forme/job_pipeline/references/motivation-guide.md plugins/chatgpt-job-motivation/skills/job-motivation/references/motivation-guide.md
 python3 plugins/package_job_motivation.py
+python3 -m unittest discover -s plugins/tests -v
+python3 -m unittest discover -s plugins/chatgpt-job-pipeline/skills/job-pipeline/tests -v
 ```
 
-ZIP에는 플러그인 매니페스트, 아이콘, 스킬 본문, 조사 지침, 이미지 도구가 들어간다.
+[Job Motivation CI](../../.github/workflows/job-motivation.yml)는 두 테스트 모음을 실행하고, 가이드 사본과 원본, 다시 만든 ZIP과 배포 ZIP을 바이트 단위로 대조한다.
+
+## 실제 웹 환경에서 확인할 항목
+
+오프라인 테스트는 묶음 집계·검증 규칙, 이미지 처리, 패키지 내용과 기존 플러그인 회귀를 확인한다. 실제 계정의 웹 설치와 연결된 Notion에 대해서는 다음 항목을 별도로 확인해야 한다.
+
+1. 일반 ChatGPT 웹에서 ZIP 설치 후 새 대화의 `@` 목록에 플러그인이 나타나는지 확인한다.
+2. 연결된 Notion 경력 DB에서 접근이 허용된 행 하나를 지정하고, 응답에 표시된 실제 조회 행 수·출처·개인 기여 제한을 원문과 비교한다.
+3. 같은 회사의 다른 공고 두 개와 한 공고의 공유 링크를 보내 결과 두 묶음과 중복 한 건이 표시되는지 확인한다. 이미지 전용 공고에서는 최종 문안의 업무와 필수·우대 조건을 포스터의 해당 행과 비교한다.
