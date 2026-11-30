@@ -72,9 +72,9 @@ report_privacy() {
 }
 
 semgrep_inputs() {
-    local cache=()
-    if [[ -n ${SEMGREP_RULE_CACHE:-} ]]; then cache=("$SEMGREP_RULE_CACHE"); fi
-    python security/semgrep_inputs.py "$scratch/worktree" "$scratch/rules" "$scratch/inline-js" "${cache[@]}" &&
+    local inputs=("$scratch/worktree" "$scratch/rules" "$scratch/inline-js")
+    if [[ -n ${SEMGREP_RULE_CACHE:-} ]]; then inputs+=("$SEMGREP_RULE_CACHE"); fi
+    python security/semgrep_inputs.py "${inputs[@]}" &&
         touch "$scratch/semgrep-ready"
 }
 
