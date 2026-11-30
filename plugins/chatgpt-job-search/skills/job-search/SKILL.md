@@ -38,3 +38,5 @@ description: "맥의 전용 폴더, staged batch 또는 첨부 HTML을 Notion �
 - 리뷰 이벤트에서 `get_run_status`로 같은 Run, 최신 상태 버전, Build·Collect·Pack 검증, `awaiting_judgments`를 확인한다. 완료 상태나 오래된 이벤트의 경우 판정을 반복하지 않는다. 승인된 Notion 자료를 다시 조회해 지문이 일치하는지 확인한다. 불일치하거나 권한이 없으면 상태와 이유를 보고한다. 원래 채팅 문맥이나 Notion 접근을 가정하지 않는다.
 - `judgment_progress.row_ids`를 기준으로 아직 판정하지 않은 배치만 조회하고, `advance_pipeline(merge_judgments=true, notion_revision=...)`에 제출한다. 시간이 부족하면 검증된 묶음을 보존한다. Outputs 결과를 바로 얻거나 `pipeline.completed`가 오면 최신 상태를 읽고 기존 CSV 바이트 검증 절차로 전달한다. 웹훅 수신만으로 평가·배송 완료라고 판단하지 않는다.
 - 실패 이벤트에는 실제 단계와 복구 가능 여부만 표시한다. 권한을 확인하고 필요한 경우 기존 방식으로 재개한다. 과거 이벤트 재생과 자동 반복 구독을 전제로 작업을 만들지 않는다.
+
+수집 진행률은 `get_run_status.progress`에서 확인한다. 캐시 재사용을 새 네트워크 수집 건수로 세지 않는다. 기본 Collect는 기업 메인이나 홈페이지에 추가 요청하지 않는다. 사업 정보가 판정에 필요하고 승인된 자료로 확인할 수 없으면 미확인으로 남긴다. 목록에 키워드가 없거나 경력·학력·지역 조건이 애매한 공고도 본문 판정 대상으로 유지한다.

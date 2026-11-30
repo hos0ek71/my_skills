@@ -28,15 +28,17 @@ class CollectorTests(unittest.TestCase):
             w = csv.DictWriter(f, fieldnames=['번호', '회사명', '공고URL'])
             w.writeheader(); w.writerows(rows)
 
-    def run_collect(self, rows, response=None):
+    def run_collect(self, rows, response=None, **options):
         self.write(rows)
         self.calls = []
         def fake(url, *a, **kw):
             self.calls.append(url)
+            if isinstance(response, dict):
+                return {**response, "final": url}
             text = response if response is not None and 'view-detail?' in url else ('<p>' + '백엔드 개발 '*50 + '</p>' if 'view-detail?' in url else '<a href="https://example.invalid">홈페이지</a>')
             return dict(ok=True,code=200,error='',text=text,final=url)
         with patch.object(self.m, 'fetch', side_effect=fake):
-            self.m.collect(str(self.input), str(self.out))
+            self.m.collect(str(self.input), str(self.out), **options)
         return self.read('postings.jsonl')
 
     def read(self, name):
@@ -46,6 +48,18 @@ class CollectorTests(unittest.TestCase):
     def row(self, n, pid='123', name='회사'):
         return {'번호':str(n), '회사명':name,'공고URL':f'https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx={pid}' if pid else 'bad-url'}
 
+    def test_default_does_not_request_company_main_or_homepage(self):
+        rows = self.run_collect([self.row(1)])
+        self.assertEqual(rows[0]["status"], "ok")
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("view-detail?", self.calls[0])
+        self.assertEqual(self.read("companies.jsonl"), [])
+
+    def test_full_shares_homepage_response_without_merging_companies(self):
+        self.run_collect([self.row(1,"123","회사A"), self.row(2,"124","회사B")], company_mode="full")
+        self.assertEqual(self.calls.count("https://example.invalid"), 1)
+        self.assertEqual({c["회사명"] for c in self.read("companies.jsonl")}, {"회사A", "회사B"})
+
     def test_missing_and_duplicate_rows_preserved(self):
         rows = self.run_collect([self.row(1),self.row(2),self.row(3,'')])
         self.assertEqual(len(rows),3)
@@ -53,22 +67,20 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(len({r['key'] for r in rows}),3)
 
     def test_same_name_is_not_identity(self):
-        self.run_collect([self.row(1,'123'),self.row(2,'124')])
+        self.run_collect([self.row(1,'123'),self.row(2,'124')], company_mode='full')
         self.assertEqual(len(self.read('companies.jsonl')),2)
         self.assertTrue(all(c['identity_status']=='동일 법인 미확인' for c in self.read('companies.jsonl')))
 
     def test_resume_repairs_company_gap(self):
-        self.run_collect([self.row(1)])
+        self.run_collect([self.row(1)], company_mode='full')
         (self.out/'companies.jsonl').unlink()
-        self.run_collect([self.row(1)])
+        self.run_collect([self.row(1)], company_mode='full')
         self.assertEqual(len(self.read('companies.jsonl')),1)
         self.assertFalse(any('view-detail?' in x for x in self.calls))
 
     def test_failed_gets_retried_blocked_does_not(self):
-        self.run_collect([self.row(1)])
-        p = self.out/'postings.jsonl'
-        rows = self.read('postings.jsonl'); rows[0]['status']='fetch_failed'
-        p.write_text(json.dumps(rows[0],ensure_ascii=False)+'\n')
+        rows = self.run_collect([self.row(1)], dict(ok=False,code=0,error="timeout",text=""))
+        self.assertEqual(rows[0]["status"], "fetch_failed")
         self.run_collect([self.row(1)])
         self.assertTrue(any('view-detail?' in x for x in self.calls))
         self.run_collect([self.row(2,'124')],'<h1>CAPTCHA 인증이 필요합니다</h1>')

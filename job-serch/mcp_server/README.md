@@ -96,3 +96,7 @@ notion_revision = hashlib.sha256(encoded).hexdigest()
 콜백 수신이나 자동 평가 권한을 확인할 수 없으면 일반 시작·재개를 사용한다. 진행률은 `get_run_status.progress`, 상세 진단은 `get_execution_log.collector_diagnostics`에서 확인한다. `get_run_status.event_deliveries`는 구독별 전달 상태 집계이며 사용자가 결과를 수신했는지는 별도로 확인한다. `stalled=true`는 최근 행 기록이 5분 이상 없었다는 관측이다. 장시간 실행 중에는 Mac의 절전·네트워크 상태도 확인한다.
 
 재해 복구, 멱등성, 실제 통합 확인 범위는 [v10 설계와 검증](../PIPELINE-V10.md)을 참고한다.
+
+## 수집 성능과 기업 조사
+
+기본 Collect는 공고 본문만 수집한다. 필요한 기업은 검증된 Run에서 명시한 row_id로 별도 조사한다. 진행률은 사이트별 처리 상태와 이번 시도의 캐시 재사용 건수를 함께 표시한다. CLI의 기업 조사, 프로파일링, 재개와 오프라인 벤치마크는 [수집 성능 보고서](../COLLECTOR-PERFORMANCE.md)를 참고한다.
