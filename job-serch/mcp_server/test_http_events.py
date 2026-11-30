@@ -47,6 +47,24 @@ runner.close()
 
 
 class HTTPEventsTest(unittest.TestCase):
+    def test_http_without_an_owner_never_dispatches_to_mcp(self):
+        probe = """
+from starlette.testclient import TestClient
+from server import create_http_app, runner
+with TestClient(create_http_app(), base_url="http://127.0.0.1:8787") as client:
+    response = client.post("/mcp", headers={"Accept": "application/json, text/event-stream"},
+                           json={"jsonrpc":"2.0","id":1,"method":"tools/list"})
+    assert response.status_code == 503, response.status_code
+runner.close()
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith("JOB_SEARCH_")}
+            run = subprocess.run([sys.executable, "-c", probe, "--http"], cwd=Path(__file__).parent,
+                                 env={**env, "JOB_SEARCH_DATA": temp},
+                                 capture_output=True, text=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_authenticated_discovery_tools_subscribe_and_unsubscribe(self):
         with tempfile.TemporaryDirectory() as temp:
             run = subprocess.run([sys.executable, "-c", PROBE, "--http"], cwd=Path(__file__).parent,

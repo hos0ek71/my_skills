@@ -88,6 +88,22 @@ class RoutineToolsTest(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv('WORKOUT_TEST_POSTGRES_DSN'), 'requires isolated test Postgres')
 class RoutineVersionsTest(unittest.TestCase):
+    def test_routine_confirmation_is_bound_to_its_owner(self):
+        from backend.postgres_store import PostgresWorkoutStore
+
+        store = PostgresWorkoutStore(os.environ['WORKOUT_TEST_POSTGRES_DSN'])
+        store.initialize()
+        service = NeonWorkoutService(store)
+        owner_a, owner_b = uuid4().hex, uuid4().hex
+        with mock.patch('backend.postgres_store.owner_key', return_value=owner_a):
+            token = service.propose_routines(UPPER_LOWER)['token']
+        with mock.patch('backend.postgres_store.owner_key', return_value=owner_b):
+            with self.assertRaises(Blocked):
+                service.apply_routines(token)
+            self.assertEqual(service.list_routines()['version'], 0)
+        with mock.patch('backend.postgres_store.owner_key', return_value=owner_a):
+            self.assertEqual(service.apply_routines(token)['version'], 1)
+
     def test_overhaul_apply_and_restore(self):
         from backend.postgres_store import PostgresWorkoutStore
 
@@ -131,6 +147,8 @@ class RoutineVersionsTest(unittest.TestCase):
             self.assertEqual([h['version'] for h in service.list_routines()['history']], [3, 2, 1, 0])
             with self.assertRaisesRegex(Blocked, '버전 9'):
                 service.list_routines(version=9)
+        from psycopg import sql
+
         with store.connect() as connection:
             for table in ('workout_private_routines', 'workout_private_routine_proposals'):
-                connection.execute(f'DELETE FROM {table} WHERE owner=%s', (owner,))
+                connection.execute(sql.SQL('DELETE FROM {} WHERE owner=%s').format(sql.Identifier(table)), (owner,))

@@ -5,12 +5,34 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
 class ServerContractTest(unittest.TestCase):
+    def test_launcher_identifiers_only_come_from_validated_operator_settings(self):
+        from server import render_launcher
+
+        mapping = {"applied": "10000000-0000-4000-8000-000000000001",
+                   "criteria": "10000000-0000-4000-8000-000000000002",
+                   "projects": "10000000-0000-4000-8000-000000000003"}
+        with patch.dict(os.environ, {"JOB_SEARCH_NOTION_SOURCES": json.dumps(mapping)}):
+            html = render_launcher()
+            for identifier in mapping.values():
+                self.assertIn(f"collection://{identifier}", html)
+        with patch.dict(os.environ, {"JOB_SEARCH_NOTION_SOURCES": '{"applied":"</script>"}'}):
+            self.assertNotIn('collection://10000000-', render_launcher())
+            self.assertIn('설정이 필요합니다', render_launcher())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            path.write_text(json.dumps({'notion_sources': mapping}), encoding='utf-8')
+            path.chmod(0o600)
+            with patch.dict(os.environ, {"JOB_SEARCH_CONFIG_FILE": str(path), "JOB_SEARCH_NOTION_SOURCES": ""}):
+                self.assertIn(mapping['applied'], render_launcher())
+                path.chmod(0o644)
+                self.assertNotIn(mapping['applied'], render_launcher())
     def test_stdio_exposes_v9_and_rejects_inbox_paths(self):
         async def verify(root):
             inbox = Path(root) / "inbox"

@@ -2,7 +2,6 @@
 
 ChatGPT 안에서 쓰는 운동 기록 앱(MCP Apps)과 같은 화면의 웹앱. 루틴을 고르면 입력 화면이 열리고, 지난 기록으로 오늘 목표를 제안하고, 입력값을 초안으로 자동 저장한 뒤 확인을 거쳐 확정 기록으로 저장한다. ChatGPT에 말로 요청해 루틴을 바꿀 수 있다.
 
-**현재 상태** · Vercel Hobby 프로젝트 `workout-app-example`에 배포 · Neon Free PostgreSQL · Clerk 개발 인스턴스(Invite-only) · 2026-11-28 Drive 기록 175개 이관 · PR #7(Draft)
 
 ## 핵심 기능
 
@@ -51,7 +50,7 @@ ChatGPT는 앱을 연결할 때 한 번 로그인한 뒤 토큰을 보관하고 
 | `backend/postgres_store.py` | 계정별 SQL, `owner_for(issuer, subject)` |
 | `backend/routines.py` | 루틴 형식 변환, 검증, 변경 요약과 기록 연결 경고 |
 | `frontend/widget.html` | 위젯 화면(HTML/CSS/JS). ChatGPT와 웹앱 공용 |
-| `frontend/web-auth.js` | 웹앱 로그인 셸(clerk-js@6, @clerk/ui@1) |
+| `frontend/web-auth.js` | 웹앱 로그인 셸(clerk-js@6.48.1, @clerk/ui@1.46.0) |
 | `config/routines.json` | 기본 루틴(버전 0) |
 | `scripts/import_drive.py` | Drive 엑셀 기록 이관 |
 

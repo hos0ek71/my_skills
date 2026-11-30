@@ -7,6 +7,8 @@ import threading
 import sys
 import json
 import os
+import re
+import stat
 from pathlib import Path
 from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
@@ -131,8 +133,41 @@ async def read_resource(uri):
     filename = resources.get(str(uri))
     if filename is None:
         raise ValueError("Unknown UI resource")
-    return [ReadResourceContents(content=Path(__file__).with_name(filename).read_text(encoding="utf-8"),
+    content = render_launcher() if filename == "launcher.html" else Path(__file__).with_name(filename).read_text(encoding="utf-8")
+    return [ReadResourceContents(content=content,
                                  mime_type=DASHBOARD_MIME, meta={"ui":{"csp":{"connectDomains":[],"resourceDomains":[]}}})]
+
+
+def launcher_sources():
+    try:
+        raw = os.environ.get("JOB_SEARCH_NOTION_SOURCES")
+        if raw:
+            return json.loads(raw) if len(raw) <= 1024 else None
+        path = Path(os.environ.get("JOB_SEARCH_CONFIG_FILE") or "~/.config/my-skiils/config.json").expanduser()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as config:
+            info = os.fstat(config.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                return None
+            data = config.read(16_385)
+        if len(data) <= 16_384:
+            payload = json.loads(data)
+            return payload.get("notion_sources") if isinstance(payload, dict) else None
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def render_launcher():
+    fields = {"applied": "지원 회사", "criteria": "사용자 컨텍스트", "projects": "프로젝트"}
+    sources = launcher_sources()
+    uuid = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    if isinstance(sources, dict) and set(sources) == fields.keys() and all(
+            isinstance(value, str) and re.fullmatch(uuid, value) for value in sources.values()):
+        instruction = "Notion " + ", ".join(f"{label} collection://{sources[key]}" for key, label in fields.items())
+    else:
+        instruction = "사용자 설정이 필요합니다. 설정을 확인할 수 없으면 자료를 요청하고 실행을 중단하세요. 사용자 전용 설정의 Notion 지원 회사, 사용자 컨텍스트, 프로젝트"
+    return Path(__file__).with_name("launcher.html").read_text(encoding="utf-8").replace(
+        "__PRIVATE_NOTION_SOURCES__", instruction)
 
 
 @server.list_tools()
@@ -325,7 +360,8 @@ def create_http_app():
 
     async def handle(scope, receive, send):
         if event_owner is None:
-            return await manager.handle_request(scope, receive, send)
+            return await error(None, -32000, "HTTP authentication is not configured", status=503)(
+                scope, receive, send)
 
         request = Request(scope, receive)
         authorization = request.headers.get("authorization", "")
@@ -406,6 +442,8 @@ def create_http_app():
 def http_main():
     import uvicorn
 
+    if event_owner is None:
+        raise SystemExit("HTTP requires OAuth or a development token. Use stdio for Secure MCP Tunnel.")
     uvicorn.run(create_http_app(), host="127.0.0.1", port=8787, access_log=False)
 
 
