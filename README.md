@@ -29,7 +29,7 @@ flowchart TD
     N["Notion: 지원 이력 / 취업 기준 / 프로젝트"] -->|"전체 view 우선 조회"| C
     C <-->|"MCP 호출 / 응답"| T["OpenAI Secure MCP Tunnel"]
     subgraph Local["MacBook: 로컬 실행 환경"]
-        TC["tunnel-client"] <-->|stdio| S["MCP server.py: 22개 도구"]
+        TC["tunnel-client"] <-->|stdio| S["MCP server.py: 23개 도구"]
         S --> R["runner.py: 상태 머신 / 단일 작업 큐"]
         R --> H["Python harness/run.py"]
         H --> B["Build: HTML 추출 / 지원 이력 제외"]
@@ -118,7 +118,7 @@ cd ~/job-search-mcp
 
 스킬은 기본적으로 전용 폴더의 전체 HTML을 선택한다. 새 파일만 요청하면 완료 기록이 없는 입력으로 범위를 좁힌다. 선택 범위를 확인한 뒤, 필요한 경우 연결된 Notion 세 자료를 조회한 뒤 `begin_inbox_pipeline`을 호출한다. Python이 파일 검증, 스냅샷, 파싱, 중복 제거, 상세 수집과 CSV 생성을 담당한다. ChatGPT는 실제 자료를 읽고 판정을 제출한다. 계속 진행 중이면 이후 동일 Run을 재개한다. 결과 CSV는 Mac 작업 폴더에 생성되며, 채팅 파일 첨부는 클라이언트가 정확한 원본 바이트를 복원해 파일로 제공할 수 있을 때 사용한다.
 
-v8 staged batch와 기존 ChatGPT 첨부도 사용할 수 있다. 설정, 전체 22개 도구 계약, 실패 시 처리 방법은 [MCP 운영 가이드](job-serch/mcp_server/README.md)를 참고한다.
+v8 staged batch와 기존 ChatGPT 첨부도 사용할 수 있다. 설정, 전체 23개 도구 계약, 실패 시 처리 방법은 [MCP 운영 가이드](job-serch/mcp_server/README.md)를 참고한다.
 
 ## Work에서 이벤트로 이어서 실행
 

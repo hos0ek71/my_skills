@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "chatgpt-job-search",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "저장한 채용공고 HTML과 Notion 근거를 검증하여 지원순위 및 평가근거 CSV를 생성하는 스킬",
   "author": {
     "name": "hos0ek71"
@@ -17,7 +17,7 @@
         "capabilities": [
           "Interactive"
         ],
-        "defaultPrompt": "첨부한 채용공고 HTML을 검증하고 지원순위 CSV를 만들어 줘."
+        "defaultPrompt": "Job Search MCP 실행 화면을 열어 줘."
       }
     }
   }

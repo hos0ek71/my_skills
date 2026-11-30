@@ -23,10 +23,22 @@ class ServerContractTest(unittest.TestCase):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     tools = {t.name: t for t in (await session.list_tools()).tools}
-                    self.assertEqual(len(tools), 22)
+                    self.assertEqual(len(tools), 23)
                     self.assertEqual(set(tools["begin_inbox_pipeline"].inputSchema["required"]),
                                      {"applied", "notion_scope"})
                     self.assertFalse(tools["get_next_review_batch"].annotations.readOnlyHint)
+                    launcher = tools["open_job_search"]
+                    self.assertTrue(launcher.annotations.readOnlyHint)
+                    self.assertEqual(launcher.inputSchema["properties"], {})
+                    launch_view = await session.read_resource(launcher.meta["ui"]["resourceUri"])
+                    self.assertEqual(launch_view.contents[0].mimeType, "text/html;profile=mcp-app")
+                    self.assertIn("ui/message", launch_view.contents[0].text)
+                    opened = await session.call_tool("open_job_search", {})
+                    self.assertFalse(opened.isError)
+                    self.assertEqual(opened.structuredContent["state"], "ready")
+                    self.assertEqual(json.loads((await session.call_tool("list_runs", {})).content[0].text), [])
+                    rejected_launch = await session.call_tool("open_job_search", {"path": str(inbox)})
+                    self.assertTrue(rejected_launch.isError)
                     dashboard = tools["get_review_progress"].meta["ui"]["resourceUri"]
                     view = await session.read_resource(dashboard)
                     self.assertEqual(view.contents[0].mimeType, "text/html;profile=mcp-app")

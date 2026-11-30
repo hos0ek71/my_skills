@@ -79,7 +79,7 @@ jobs:
           cd job-serch/mcp_server
           python - <<'PY'
           from server import TOOLS
-          assert len(TOOLS)==22
+          assert len(TOOLS)==23
           inbox=next(t for t in TOOLS if t.name=="begin_inbox_pipeline")
           assert set(inbox.inputSchema["required"])=={"applied","notion_scope"}
           assert set(inbox.inputSchema["properties"])=={"applied","notion_scope","wait_seconds","mode","prepare_only","notion_revision"}
