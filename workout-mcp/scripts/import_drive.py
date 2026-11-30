@@ -63,9 +63,11 @@ def resolve_owner(connection, issuer=None, subject=None):
             raise Blocked('--issuer 와 --subject 를 함께 지정하세요.')
         from backend.postgres_store import owner_for
         return owner_for(issuer, subject)
+    from psycopg import sql
+
     owners = {row[0] for table in ('workout_private_records', 'workout_private_drafts',
                                    'workout_private_confirmations')
-              for row in connection.execute(f'SELECT DISTINCT owner FROM {table}').fetchall()}
+              for row in connection.execute(sql.SQL('SELECT DISTINCT owner FROM {}').format(sql.Identifier(table))).fetchall()}
     if len(owners) != 1:
         raise Blocked(f'DB 계정이 정확히 하나가 아닙니다({len(owners)}개). --issuer/--subject 로 지정하세요.')
     return owners.pop()

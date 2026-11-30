@@ -1,6 +1,7 @@
 """Serve the workout editor and its tools over Streamable HTTP."""
 
 import os
+import logging
 from typing import Any
 
 from mcp import types
@@ -10,7 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from .entry import ROOT, build_service
-from .service import Service
+from .service import Blocked, Service
 
 WIDGET_URI = 'ui://workout/v1.html'
 WIDGET_MIME_TYPE = 'text/html;profile=mcp-app'
@@ -26,8 +27,11 @@ INSTRUCTIONS = (
 def _invoke(fn, *args) -> dict[str, Any]:
     try:
         return fn(*args)
-    except Exception as exc:
+    except Blocked as exc:
         return {'state': 'error', 'error': str(exc)}
+    except Exception as exc:
+        logging.getLogger(__name__).warning('Workout MCP tool failed (%s)', type(exc).__name__)
+        return {'state': 'error', 'error': '요청을 처리하지 못했습니다. 입력을 확인하고 다시 시도하세요.'}
 
 
 def create_server(
@@ -50,7 +54,8 @@ def create_server(
     read_only = types.ToolAnnotations(readOnlyHint=True)
     draft_write = types.ToolAnnotations(readOnlyHint=False, destructiveHint=False)
 
-    @server.resource(WIDGET_URI, mime_type=WIDGET_MIME_TYPE)
+    @server.resource(WIDGET_URI, mime_type=WIDGET_MIME_TYPE,
+                     meta={'ui': {'csp': {'connectDomains': [], 'resourceDomains': []}}})
     def widget() -> str:
         return (ROOT / 'frontend' / 'widget.html').read_text(encoding='utf-8')
 

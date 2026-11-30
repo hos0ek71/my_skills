@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directories:
+      - /job-serch/mcp_server
+      - /workout-mcp
+      - /plugins
+      - /security
+    schedule:
+      interval: weekly

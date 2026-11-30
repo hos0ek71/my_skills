@@ -94,6 +94,8 @@ class NeonSaveTest(unittest.TestCase):
             changed = {**PULL_A, 'records': [PULL_A['records'][1] | {'sets': [{'weight': '40', 'reps': '8'}]}]}
             with self.assertRaisesRegex(Blocked, '^티바로우: 이 날짜에 다른 값으로'):
                 service.prepare(changed)
+        from psycopg import sql
+
         with store.connect() as connection:
             for table in ('workout_private_records', 'workout_private_confirmations'):
-                connection.execute(f'DELETE FROM {table} WHERE owner=%s', (owner,))
+                connection.execute(sql.SQL('DELETE FROM {} WHERE owner=%s').format(sql.Identifier(table)), (owner,))

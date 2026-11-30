@@ -3,12 +3,35 @@
 </style></head><body><main><h1>운동 기록</h1><p id="mode" class="muted">앱 연결 중</p><p id="status" role="status" class="status"></p><section id="selector"><h2>오늘은 어떤 운동을 할까?</h2><div class="choices" id="choices"></div></section><section id="session" hidden><div class="row"><h2 id="routineTitle"></h2><button id="back">루틴 선택</button></div><label for="date">운동 날짜</label><input type="date" id="date"><p class="muted" id="note"></p><p class="muted" id="focus"></p><div class="row"><b>운동 진행률</b><span id="progress"></span></div><div class="bar"><div id="bar"></div></div><p id="sourceStatus" class="muted"></p><fieldset id="editor"><div id="exercises"></div><div class="card" id="memoCard"><label for="memo">운동 메모</label><textarea id="memo" placeholder="자극, 자세, 다음 목표"></textarea></div></fieldset><div class="card"><h2>저장 미리보기</h2><pre id="preview"></pre><p class="muted">완료 체크한 종목의 활성 세트만 최종 저장합니다.</p><p id="draftStatus" class="status" role="status"></p><div class="actions"><button id="retryDraft" class="wide" hidden>임시 저장 다시 시도</button><button class="primary wide" id="prepare">저장 검증 및 미리보기</button><p id="saveHint" class="hint" hidden></p><div id="confirmation" hidden><p id="confirmedSummary"></p><button class="primary wide" id="commit">확인 · 원본 저장</button></div><button id="copy" class="wide">임시 기록 복사</button><textarea id="backup" hidden readonly aria-label="복사할 임시 기록"></textarea></div><p id="saveStatus" class="status" role="status"></p><div id="result" class="result" role="status" aria-live="polite" hidden><div class="result-head"><span id="resultIcon" class="result-icon" aria-hidden="true"></span><div><h3 id="resultTitle"></h3><p id="resultDetail" class="muted"></p></div></div><ul id="resultList"></ul><div id="resultActions" class="actions"></div></div></div></section></main>
 <script type="module">
 const $=id=>document.getElementById(id), make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
-const embedded=window.parent!==window; let rpcId=0; const pending=new Map(); let initPromise; let initial=null; let busy=false;
-function rpc(method,params){return new Promise((resolve,reject)=>{const id=++rpcId;const timeout=setTimeout(()=>{pending.delete(id);reject(Error('MCP 응답 시간 초과'))},45000);pending.set(id,{resolve,reject,timeout});window.parent.postMessage({jsonrpc:'2.0',id,method,params},'*')})}
-function notify(method,params){window.parent.postMessage({jsonrpc:'2.0',method,params},'*')}
+const embedded=window.parent!==window; let rpcId=0; let hostOrigin; const pending=new Map(); let initPromise; let initial=null; let busy=false;
+const hostTarget = () => hostOrigin && hostOrigin !== 'null' ? hostOrigin : '*';
+function rpc(method,params){return new Promise((resolve,reject)=>{const id=++rpcId;const timeout=setTimeout(()=>{pending.delete(id);reject(Error('MCP 응답 시간 초과'))},45000);pending.set(id,{resolve,reject,timeout});window.parent.postMessage({jsonrpc:'2.0',id,method,params},hostTarget())})}
+function notify(method,params){window.parent.postMessage({jsonrpc:'2.0',method,params},hostTarget())}
 function unpack(response){if(response?.isError)throw Error(response.content?.[0]?.text||'도구 오류');const d=response?.structuredContent;if(!d)throw Error('도구 결과 없음');const result=d.result??d;if(result.state==='error')throw Error(result.error);return result}
 async function call(name,args={}){let r;if(embedded){await initPromise;r=await rpc('tools/call',{name,arguments:args})}else{const web=window.workoutWeb;const headers={'Content-Type':'application/json'};if(web){const t=await web.token();if(t)headers.Authorization='Bearer '+t}const response=await fetch(web?.endpoint||'/tool',{method:'POST',headers,body:JSON.stringify({name,arguments:args})});if(response.status===401){web?.unauthorized?.();throw Error('로그인이 필요합니다. 다시 로그인해 주세요.')}if(!response.ok)throw Error(`요청 실패 (${response.status})`);r=await response.json()}return unpack(r)}
-window.addEventListener('message',e=>{if(e.source!==window.parent||!embedded)return;const m=e.data;if(m?.jsonrpc!=='2.0')return;if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.timeout);m.error?p.reject(Error(m.error.message||'MCP 오류')):p.resolve(m.result)}else if(m.method==='ui/notifications/tool-result'){try{const d=unpack(m.params);if(d.routines&&!initial){initial=d;showChoices(d)}}catch(err){status(err.message,true)}}});
+window.addEventListener('message', e => {
+  if (!embedded || e.source !== window.parent || e.data?.jsonrpc !== '2.0'
+      || (hostOrigin !== undefined && e.origin !== hostOrigin)) return;
+  const m = e.data;
+  if (pending.has(m.id) && ('result' in m || 'error' in m)) {
+    const p = pending.get(m.id);
+    pending.delete(m.id);
+    clearTimeout(p.timeout);
+    if (m.error) p.reject(Error('MCP 오류'));
+    else if (m.id === 1 && (m.result?.protocolVersion !== '2026-01-26'
+        || typeof m.result?.hostInfo?.name !== 'string' || typeof m.result?.hostInfo?.version !== 'string')) {
+      p.reject(Error('호스트 연결 응답이 올바르지 않습니다.'));
+    } else {
+      if (m.id === 1) hostOrigin = e.origin;
+      p.resolve(m.result);
+    }
+  } else if (hostOrigin !== undefined && m.method === 'ui/notifications/tool-result') {
+    try {
+      const d = unpack(m.params);
+      if (Array.isArray(d.routines) && !initial) { initial = d; showChoices(d); }
+    } catch (_) { status('도구 결과를 읽지 못했습니다.', true); }
+  }
+});
 function status(text,err=false){$('status').textContent=text;$('status').classList.toggle('warning',err)}
 // Single stable store; DOM nodes do not remount on input. Never hydrate over a dirty draft.
 let store=null, plan=null, revision=0, queue=Promise.resolve(), timer=null, token=null, generation=0;
@@ -188,5 +211,5 @@ async function commitSave(){
 $('prepare').onclick=prepareSave;
 $('commit').onclick=commitSave;
 $('copy').onclick=async()=>{const t=textSummary(true);try{await navigator.clipboard.writeText(t);status('임시 기록 복사됨')}catch{ $('backup').hidden=false;$('backup').value=t;$('backup').select();status('아래 텍스트를 직접 복사하세요')}};
-if(embedded){initPromise=rpc('ui/initialize',{appInfo:{name:'workout-widget',version:'0.1.0'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(()=>{notify('ui/notifications/initialized',{});if(!initial)status('루틴 정보 대기 중')}).catch(e=>{status(e.message,true);throw e});if(window.ResizeObserver)new ResizeObserver(()=>notify('ui/notifications/size-changed',{height:document.documentElement.scrollHeight})).observe(document.body)}else{(window.workoutWeb?.ready||Promise.resolve()).then(()=>call('open_workout')).then(d=>{initial=d;showChoices(d)}).catch(e=>status(e.message,true))}
+if(embedded){initPromise=rpc('ui/initialize',{appInfo:{name:'workout-widget',version:'0.1.0'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(()=>{notify('ui/notifications/initialized',{});if(!initial)status('루틴 정보 대기 중')}).catch(e=>{status(e.message,true);throw e});if(window.ResizeObserver)new ResizeObserver(()=>{if(hostOrigin!==undefined)notify('ui/notifications/size-changed',{height:document.documentElement.scrollHeight})}).observe(document.body)}else{(window.workoutWeb?.ready||Promise.resolve()).then(()=>call('open_workout')).then(d=>{initial=d;showChoices(d)}).catch(e=>status(e.message,true))}
 </script></body></html>

@@ -22,7 +22,7 @@ SKILL.md 1~3단계를 herdr로 실행할 때 이 문서를 따른다. 절대 규
 2. `herdr status` — server `running`, `endpoint_compatible: yes`. 아니면 멈추고 알린다. 서버를 멈추거나 업데이트하지 않는다.
 3. `herdr agent` 출력의 kinds에 `codex`가 있어야 한다.
 4. `herdr agent list`로 `jp-t1`~`jp-t6` 이름이 이미 쓰이고 있는지 본다. 있으면 이전 실행의 잔여물이다. 닫지 말고 사용자에게 알린다(이름 접두사를 `jp2-`처럼 바꿔 진행해도 되는지 묻는다).
-5. Codex가 `{DIR}` 상위(`/home/example-user/Desktop`)를 신뢰 폴더로 갖고 있는지 본다(`~/.codex/config.toml`의 `trust_level = "trusted"`). 없으면 시작 때 신뢰 확인 창이 떠 `blocked`가 된다.
+5. Codex가 `{DIR}` 상위(`${HOME}/Desktop`)를 신뢰 폴더로 갖고 있는지 본다(`~/.codex/config.toml`의 `trust_level = "trusted"`). 없으면 시작 때 신뢰 확인 창이 떠 `blocked`가 된다.
 
 ## 1단계: 상태판과 배치 만들기
 1. Task 명세는 Orca와 똑같이 `{DIR}/.pipeline/T1.md` … `T6.md`로 만든다. `{BACKEND}`는 `herdr`로 채운다.

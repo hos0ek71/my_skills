@@ -1,0 +1,51 @@
+name: Public release audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev/public-release-security]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-release-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deep:
+    name: Full history and deep security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch all published heads, tags and advertised PR heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --quiet \
+            --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" \
+            "$GITHUB_SHA" '+refs/heads/*:refs/remotes/origin/*' \
+            '+refs/tags/*:refs/tags/*' '+refs/pull/*/head:refs/audit/pull/*'
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          git checkout --detach --no-recurse-submodules "$GITHUB_SHA"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned audit tools in separate environments
+        run: |
+          set -euo pipefail
+          python -m pip install -r security/requirements.txt
+          python -m pip install --require-hashes -r job-serch/mcp_server/requirements.txt -r workout-mcp/requirements.txt
+          python -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/python" -m pip install semgrep==1.187.0
+          python -m venv "$RUNNER_TEMP/cisco"
+          "$RUNNER_TEMP/cisco/bin/python" -m pip install cisco-ai-mcp-scanner==4.8.7
+          security/install-linux-scanners.sh "$RUNNER_TEMP/security-bin" deep
+          ln -s "$RUNNER_TEMP/semgrep/bin/semgrep" "$RUNNER_TEMP/security-bin/semgrep"
+          ln -s "$RUNNER_TEMP/cisco/bin/mcp-scanner" "$RUNNER_TEMP/security-bin/mcp-scanner"
+          echo "$RUNNER_TEMP/security-bin" >> "$GITHUB_PATH"
+      - name: Run full masked audit
+        run: ./scripts/security-check.sh --full
