@@ -16,7 +16,7 @@ class RunnerTest(unittest.TestCase):
         self.scope="지원목록 1/1 · 취업 기준 1/1 · 프로젝트 1/1"
 
     def tearDown(self):
-        self.runner.pool.shutdown(wait=True)
+        self.runner.close()
         self.tmp.cleanup()
 
     def make_stage(self):
@@ -124,7 +124,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(err.exception.code, "FILE_HOST_NOT_APPROVED")
         self.assertEqual(err.exception.details, {"observed_host":"files.example.org"})
         self.assertNotIn("NEVER_EXPOSE", str(err.exception))
-        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+        self.assertEqual(self.runner.list_runs(), [])
 
     def test_default_chatgpt_hosts_and_exact_override(self):
         self.runner.hosts.clear()
@@ -149,7 +149,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(self.runner.upload(self.files, ["test"], self.scope)["status"], "uploaded")
         self.assertEqual(self.runner.health()["default_observed_azure_host_count"], 1)
         self.assertEqual(self.runner.health()["file_host_policy_version"], 2)
-        self.assertEqual(self.runner.health()["diagnostics_version"], 8)
+        self.assertEqual(self.runner.health()["diagnostics_version"], 9)
         with self.assertRaises(UploadError):
             approved_file_host(self.files[0], {"files.oaiusercontent.com"})
         self.assertEqual(approved_file_host(self.files[0], {host}), host)
@@ -210,7 +210,7 @@ class RunnerTest(unittest.TestCase):
     def test_connection_uses_checked_sockaddr_and_original_tls_name(self):
         addr = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
         with patch("runner.socket.socket") as sock, patch("runner.socket.getaddrinfo") as dns, \
-                patch("runner.ssl.create_default_context") as tls:
+                patch("safe_http.ssl.create_default_context") as tls:
             conn = PinnedHTTPSConnection("files.oaiusercontent.com", [addr])
             conn.connect()
             sock.return_value.connect.assert_called_once_with(addr[4])

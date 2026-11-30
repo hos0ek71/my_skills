@@ -39,12 +39,12 @@ def read_applied(path):
     return applied
 
 
-def snapshot_csv(sources, output, extractor):
+def snapshot_csv(sources, output, extractor, report=None):
     if any(source.suffix.lower() == ".csv" for source in sources):
         raise ValueError("최신 목록에는 HTML 또는 수동 추출 JSON을 지정하세요.")
 
     # The extractor's CLI requires a row. Reuse its schema for a verified empty list.
-    if all(source.suffix.lower() == ".json" for source in sources):
+    if not report and all(source.suffix.lower() == ".json" for source in sources):
         extract = runpy.run_path(str(extractor))
         try:
             empty = not any(extract["read_rows"](source) for source in sources)
@@ -57,10 +57,10 @@ def snapshot_csv(sources, output, extractor):
                 print(f"{source.name}: 0건", flush=True)
             return output
 
-    subprocess.run(
-        [sys.executable, str(extractor), *map(str, sources), "--output", str(output)],
-        check=True,
-    )
+    command = [sys.executable, str(extractor), *map(str, sources), "--output", str(output)]
+    if report:
+        command.extend(["--report", str(report)])
+    subprocess.run(command, check=True)
     return output
 
 
@@ -97,6 +97,7 @@ def main():
     parser.add_argument("--applied", required=True, type=Path,
                         help="Notion '지원한 회사 목록'에서 읽은 회사명 JSON 배열")
     parser.add_argument("--output", required=True, type=Path, help="순위 평가에 사용할 공고 CSV")
+    parser.add_argument("--report", type=Path, help="Save per-file parse diagnostics and deduplicate.")
     parser.add_argument("--skills-dir", type=Path, help="html-job-list-to-csv가 설치된 상위 폴더")
     args = parser.parse_args()
 
@@ -112,12 +113,14 @@ def main():
     try:
         applied = read_applied(args.applied)
         with tempfile.TemporaryDirectory(prefix="new-job-list-csv-") as directory:
-            latest = snapshot_csv(args.latest, Path(directory) / "latest.csv", extractor)
+            latest = snapshot_csv(args.latest, Path(directory) / "latest.csv", extractor, args.report)
             report = drop_applied(latest, args.output, applied)
     except subprocess.CalledProcessError as error:
         return error.returncode
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
+    if args.report:
+        report = {**report, "removed": len(report["removed"]), "similar_kept": len(report["similar_kept"])}
     print(json.dumps(report, ensure_ascii=False), flush=True)
     return 0
 

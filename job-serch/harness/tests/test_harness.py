@@ -190,6 +190,48 @@ class HarnessIntegrationTest(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, stdout="simulated offline collection\n", stderr="")
         return runner
 
+    def test_incremental_validation_reports_invalid_rows_before_finalization(self):
+        with mock.patch.object(harness.subprocess, "run", side_effect=self.fake_network_collector()):
+            harness.start(self.start_args())
+        manifest = harness.read_json(self.work / "manifest.json")
+        self.assertEqual(harness.validate_finalization(self.work, manifest, [], "2026-11-21",
+                                                       require_all=False), [])
+        missing = harness.validate_finalization(self.work, manifest, [], "2026-11-21")
+        self.assertEqual(missing[0]["row_id"], 1)
+        errors = harness.validate_finalization(self.work, manifest,
+                  [{"row_id": 1, "decision": "pass", "summary": "unsupported"}], "2026-11-21",
+                  require_all=False)
+        self.assertEqual(errors[0]["row_id"], 1)
+
+    def test_failed_collect_resumes_without_rebuilding_and_checks_checkpoint_hash(self):
+        real_run = subprocess.run
+
+        def interrupted(argv, **kwargs):
+            if str(harness.COLLECT) not in argv:
+                return real_run(argv, **kwargs)
+            (self.work / "postings.jsonl").write_text('{"key":"checkpoint"}\n', encoding="utf-8")
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="simulated interruption")
+
+        with mock.patch.object(harness.subprocess, "run", side_effect=interrupted):
+            with self.assertRaises(harness.GateError):
+                harness.start(self.start_args())
+        manifest = harness.read_json(self.work / "manifest.json")
+        build = manifest["steps"]["build"]
+        self.assertTrue(manifest["steps"]["collect"]["checkpoints"])
+        cache = self.work / "postings.jsonl"
+        previous = cache.read_bytes()
+        cache.write_text("tampered", encoding="utf-8")
+        args = self.start_args()
+        args.resume = True
+        with self.assertRaises(harness.GateError):
+            harness.start(args)
+        cache.write_bytes(previous)
+        with mock.patch.object(harness.subprocess, "run", side_effect=self.fake_network_collector()):
+            harness.start(args)
+        resumed = harness.read_json(self.work / "manifest.json")
+        self.assertEqual(resumed["steps"]["build"], build)
+        self.assertEqual(resumed["recovery"][0]["stage"], "collect")
+
     def test_full_pipeline_partial_and_no_fabricated_rank(self):
         with mock.patch.object(harness.subprocess, "run",
                                side_effect=self.fake_network_collector()):

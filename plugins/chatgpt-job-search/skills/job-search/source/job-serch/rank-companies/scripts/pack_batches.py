@@ -3,6 +3,7 @@
 import argparse
 import re
 import sys
+from textwrap import indent
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -21,6 +22,16 @@ IT_TITLE = re.compile(
 
 def title(row):
     return row.get("공고명") or row.get("직무(공고)") or row.get("제목") or ""
+
+
+def safe_heading(row_id, company, job_title):
+    # Keep generated identity outside the privacy filter; never strip the row marker.
+    label = f"{company} | {job_title or '제목 미확인'}"
+    # Titles are job metadata, not contact lines. Redact actual contact values.
+    label = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "[이메일 제거]", label)
+    label = re.sub(r"0\d{1,2}[-.\s]?\d{3,4}[-.\s]?\d{4}", "[전화번호 제거]", label)
+    label = " ".join(label.split()) or "[제목 정보 제거]"
+    return f"### #{row_id} {label}"
 
 
 def main():
@@ -42,7 +53,7 @@ def main():
     for row_id, row in enumerate(rows, 1):
         post = posts.get(row_id, {})
         status = post.get("status", "not_collected")
-        heading = strip_personal(f"### #{row_id} {row[name_col]} | {title(row) or '제목 미확인'}")
+        heading = safe_heading(row_id, row[name_col], title(row))
         source = strip_personal(post.get("source_url", ""))
         body = post.get("text", "")
         if status not in REVIEWABLE:
@@ -55,14 +66,14 @@ def main():
         if flags:
             record += "필터 후보: " + " / ".join(flags) + "\n"
         if not IT_TITLE.search(title(row)):
-            candidates[row_id] = record + body[:600]
+            candidates[row_id] = record + indent(body[:600], "    ")
             if row_id not in included:
                 continue
-        review.append(record + body)
+        review.append(record + indent(body, "    "))
     if included - candidates.keys():
         parser.error(f"제목 선별 후보에 없는 row_id: {sorted(included - candidates.keys())}")
 
-    (args.scratch / "nonit_titles.md").write_text("\n\n".join(candidates.values()), encoding="utf-8")
+    (args.scratch / "nonit_titles.md").write_text("\n\n".join(v for k,v in candidates.items() if k not in included), encoding="utf-8")
     (args.scratch / "unavailable.md").write_text("\n\n".join(unavailable), encoding="utf-8")
     batches = args.scratch / "batches"
     batches.mkdir(exist_ok=True)

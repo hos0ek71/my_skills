@@ -1,7 +1,7 @@
 # Verified job-serch harness
 
-This harness uses the ORIGINAL scripts without editing them. Its job is
-to enforce execution order and reject outputs without verifiable prerequisites.
+The harness runs the repository's extraction, collection, packing and output scripts.
+It enforces execution order and verifies inputs, scripts and artifacts.
 
 ## Workflow
 
@@ -34,6 +34,7 @@ Use a new EMPTY output directory for each independent run.
 The first command stops at status "awaiting_judgments". Review the following
 files under the output directory:
 
+    input-report.json
     채용공고.csv
     postings.jsonl
     summary.json
@@ -61,11 +62,10 @@ Optional: --weights custom-weights.json.
     python3 job-serch/harness/run.py status \
       --out ./job-runs/2026-11-21
 
-A failed network collection can be retried using start --resume with the same
-workdir and original inputs; the existing collector's blocked/terminal cache
-policy still applies. To re-collect intentionally changed data, start with a
-NEW workdir. Never edit the collector's JSONL cache silently: the harness
-checks SHA-256 snapshots and rejects tampered stage outputs.
+A failed Collect or Pack can be retried using start --resume with the same
+workdir and script hashes. The harness checks sealed Collect checkpoints and
+archives unsealed files before retrying. For changed scripts or input, use a
+new workdir or the MCP replay tool to record the original Run relationship.
 
 ## Completion contract
 
@@ -78,8 +78,8 @@ checks SHA-256 snapshots and rejects tampered stage outputs.
 * Unreadable postings cannot receive ungrounded scores or "pass".
 * Rank/evidence CSVs must preserve row IDs and Notion read-scope, link proof
   rows, and meet the 50% fact-coverage rule for ranked entries.
-* Final status is "complete" only if every job was actually text-readable.
-  Otherwise final status is "partial", with statuses and remaining limitations.
+* Final status is "complete" only if all input coverage checks pass and every collected job was text-readable.
+  Otherwise final status is "partial", with statuses and remaining limitations. A verified zero-result list produces header-only CSVs.
 * Missing/failed stages, inconsistent counts or invalid outputs are "failed";
   neither "partial" nor "failed" should be presented as a completed ranking.
 

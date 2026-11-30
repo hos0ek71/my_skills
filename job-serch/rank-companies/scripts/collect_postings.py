@@ -14,11 +14,15 @@
   python3 collect_postings.py <입력.csv> --out <출력폴더> [--limit N] [--rows 1,43,45] [--sleep 2.0]
 같은 출력 폴더에서 재개한다. 성공 캐시는 재사용하고 공고·회사 실패는 독립 복구한다.
 """
-import argparse, csv, html, io, json, os, re, sys, time, urllib.error, urllib.request
+import argparse, csv, html, io, json, os, re, sys, time
 import hashlib
 from pathlib import Path
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlparse, urljoin
+
+# The harness runs with python -I, which removes the script's directory from sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from safe_http import open_pinned, parse_https
 
 UA = "Mozilla/5.0 (compatible; personal-job-search/1.0)"
 NAME_COLS = ("회사명", "기업명")
@@ -60,21 +64,38 @@ def polite(host, sleep):
 
 
 def fetch(url, sleep, timeout=20, limit=1_500_000):
-    host = urlparse(url).netloc
-    polite(host, sleep)
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ko,en;q=0.8"})
+    final = url
+    headers = {"User-Agent": UA, "Accept-Language": "ko,en;q=0.8"}
+
+    def failed(code, reason):
+        return {"ok": False, "code": code, "error": reason, "text": "", "final": url}
+
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            raw = r.read(limit + 1)
-            if len(raw) > limit:
-                return {"ok": False, "code": r.status, "error": "response_too_large", "text": "", "final": r.geturl()}
-            ctype = r.headers.get_content_charset()
-            final = r.geturl()
-            code = r.status
-    except urllib.error.HTTPError as e:
-        return {"ok": False, "code": e.code, "error": f"HTTP {e.code}", "text": "", "final": url}
-    except Exception as e:  # 접속 실패·시간 초과·인증서 오류 등
-        return {"ok": False, "code": 0, "error": type(e).__name__ + ": " + str(e)[:120], "text": "", "final": url}
+        origin = parse_https(url).hostname
+        for hop in range(4):
+            polite(origin, sleep)
+            with open_pinned(final, headers, timeout) as response:
+                code = response.status
+                if code in {301, 302, 303, 307, 308}:
+                    location = response.headers.get("Location")
+                    if hop == 3 or not location:
+                        return failed(0, "redirect_blocked")
+                    target = urljoin(final, location)
+                    if parse_https(target).hostname != origin:
+                        return failed(0, "redirect_blocked")
+                    final = target
+                    continue
+                if code != 200:
+                    return failed(code, f"HTTP {code}")
+                raw = response.read(limit + 1)
+                if len(raw) > limit:
+                    return failed(code, "response_too_large")
+                if response.length not in (None, 0):
+                    return failed(0, "incomplete_response")
+                ctype = response.headers.get_content_charset()
+                break
+    except Exception as error:  # Keep URLs and credential-bearing error text out of diagnostics.
+        return failed(0, type(error).__name__)
     text = None
     for enc in ([ctype] if ctype else []) + ["utf-8", "cp949"]:
         try:
@@ -174,10 +195,9 @@ def read_input(path):
             continue
     if txt is None:
         raise ValueError("CSV 인코딩은 UTF-8 또는 CP949여야 합니다.")
-    rows = list(csv.DictReader(io.StringIO(txt)))
-    if not rows:
-        sys.exit("입력 CSV에 행이 없습니다.")
-    cols = rows[0].keys()
+    reader = csv.DictReader(io.StringIO(txt))
+    cols = reader.fieldnames or []
+    rows = list(reader)
     name_c = next((c for c in NAME_COLS if c in cols), None)
     url_c = next((c for c in URL_COLS if c in cols), None)
     id_c = next((c for c in ID_COLS if c in cols), None)
