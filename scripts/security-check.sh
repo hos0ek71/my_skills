@@ -7,10 +7,10 @@ umask 077
 case "${1:-default}" in
     --help|-h)
         printf '%s\n' 'Usage: ./scripts/security-check.sh [--quick|--full|--history|--help]' \
-            'default: tracked tree, dependency advisories and offline MCP checks' \
+            'default: worktree, staged blobs, dependency advisories and offline MCP checks' \
             '--quick: tracked secrets, privacy, workflow lint and shell lint' \
             '--full: default plus Git history and offline Semgrep' \
-            '--history: secret detectors on local Git refs and reflogs where supported' \
+            '--history: secret and privacy checks on Git refs and reflogs where supported' \
             'Exit 0 passes selected checks, 1 findings/failures, 2 unavailable checks, 64 bad arguments.'
         exit 0 ;;
     default|--quick|--full|--history) mode="${1:-default}" ;;
@@ -46,22 +46,36 @@ tool() {
 
 skip() { printf '  SKIPPED %s (%s mode)\n' "$1" "$mode"; }
 
-snapshot() {
-    mkdir "$scratch/source"
-    python - "$scratch/source" <<'PY'
-import shutil, subprocess, sys
-from pathlib import Path
-root = Path(sys.argv[1])
-for entry in filter(None, subprocess.check_output(["git", "ls-files", "--stage", "-z"]).split(b"\0")):
-    meta, raw = entry.split(b"\t", 1)
-    if not meta.startswith((b"100644 ", b"100755 ")):
-        continue
-    path = Path(raw.decode(errors="surrogateescape"))
-    if path.is_file() and not path.is_symlink():
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
-PY
+capture_privacy() {
+    local source=$1 code=0
+    shift
+    if command -v python >/dev/null 2>&1; then
+        python security/privacy_gate.py --source "$source" "$@" \
+            >"$scratch/$source.privacy" 2>"$scratch/$source.privacy.error" || code=$?
+    else
+        code=2
+    fi
+    printf '%s\n' "$code" >"$scratch/$source.status"
+}
+
+report_privacy() {
+    local source=$1 code
+    code="$(cat "$scratch/$source.status")"
+    if [[ -s "$scratch/$source.privacy" ]]; then
+        sed 's/^/    /' "$scratch/$source.privacy"
+    fi
+    case "$code" in
+        0) printf '  PASS %s privacy\n' "$source" ;;
+        1) printf '  FAIL %s privacy\n' "$source"; failed=1 ;;
+        *) printf '  UNAVAILABLE %s privacy (incomplete scan)\n' "$source"; unavailable=1 ;;
+    esac
+}
+
+semgrep_inputs() {
+    local cache=()
+    if [[ -n ${SEMGREP_RULE_CACHE:-} ]]; then cache=("$SEMGREP_RULE_CACHE"); fi
+    python security/semgrep_inputs.py "$scratch/worktree" "$scratch/rules" "$scratch/inline-js" "${cache[@]}" &&
+        touch "$scratch/semgrep-ready"
 }
 
 truffle_history() {
@@ -111,8 +125,15 @@ mcp_checks() {
 
 printf '%s\n' '[1/7] Secret Scanning'
 if [[ $mode != --history ]]; then
-    tool 'Tracked snapshot' snapshot
-    tool 'Gitleaks tracked files' gitleaks dir --redact=100 --no-banner --max-archive-depth=2 "$scratch/source"
+    for source in index worktree; do
+        capture_privacy "$source" --snapshot "$scratch/$source"
+        if [[ $(cat "$scratch/$source.status") =~ ^[01]$ ]]; then
+            tool "Gitleaks $source" gitleaks dir --redact=100 --no-banner --max-archive-depth=2 "$scratch/$source"
+        else
+            printf '  UNAVAILABLE Gitleaks %s (incomplete snapshot)\n' "$source"
+            unavailable=1
+        fi
+    done
 fi
 if [[ $mode == --history || $mode == --full ]]; then
     if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
@@ -126,11 +147,18 @@ if [[ $mode == --history || $mode == --full ]]; then
         printf '%s\n' '  UNAVAILABLE TruffleHog (trufflehog missing)'
         unavailable=1
     fi
+else
+    skip 'full-history secret scanning'
 fi
 
 printf '%s\n' '[2/7] 개인정보 검사'
-if [[ $mode == --history ]]; then skip 'tracked privacy'; else
-    tool 'Tracked privacy' python security/privacy_gate.py
+if [[ $mode != --history ]]; then
+    report_privacy index
+    report_privacy worktree
+fi
+if [[ $mode == --history || $mode == --full ]]; then
+    capture_privacy history
+    report_privacy history
 fi
 
 printf '%s\n' '[3/7] Python 정적 분석'
@@ -138,13 +166,24 @@ if [[ $mode == --quick || $mode == --history ]]; then skip 'Bandit'; else
     tool 'Bandit medium/high' bandit -q -l -l -r job-serch workout-mcp plugins
 fi
 if [[ $mode == --full ]]; then
-    tool 'Semgrep local policy' semgrep scan --metrics=off --disable-version-check --jobs=2 --error --config security/semgrep.yml
+    tool 'Pinned Semgrep rules and inline JavaScript' semgrep_inputs
+    if [[ -d "$scratch/rules" && -d "$scratch/inline-js" ]] && \
+        [[ $(cat "$scratch/worktree.status") =~ ^[01]$ ]] && [[ -f "$scratch/semgrep-ready" ]]; then
+        unset SEMGREP_APP_TOKEN
+        tool 'Semgrep Python, JavaScript and OWASP rules' semgrep scan --metrics=off --disable-version-check \
+            --jobs=2 --strict --error --config security/semgrep.yml --config "$scratch/rules" "$scratch/worktree" "$scratch/inline-js"
+    else
+        printf '  UNAVAILABLE Semgrep (incomplete source or rules)\n'
+        unavailable=1
+    fi
+else
+    skip 'expanded Semgrep rules'
 fi
 
 printf '%s\n' '[4/7] 의존성 취약점 검사'
 if [[ $mode == --quick || $mode == --history ]]; then skip 'dependencies and license inventory'; else
-    tool 'pip-audit Job Search' pip-audit -r job-serch/mcp_server/requirements.txt
-    tool 'pip-audit Workout and browser tests' pip-audit -r workout-mcp/requirements.txt -r workout-mcp/requirements-test.txt
+    tool 'pip-audit Job Search' pip-audit --require-hashes -r job-serch/mcp_server/requirements.txt
+    tool 'pip-audit Workout and browser tests' pip-audit --require-hashes -r workout-mcp/requirements.txt -r workout-mcp/requirements-test.txt
     tool 'pip-audit document plugins' pip-audit -r plugins/requirements.txt
     tool 'Installed Python license metadata' pip-licenses --partial-match --fail-on=UNKNOWN --format=json
 fi
@@ -163,8 +202,17 @@ if [[ $mode == --full ]]; then
     tool 'Isolated descriptor inventory' mcp_inventory
     tool 'Cisco offline YARA descriptor analysis' mcp-scanner --analyzers yara --log-level error \
         --format summary static --tools "$scratch/mcp-tools.json"
-    tool 'TruffleHog tracked files' trufflehog filesystem --no-verification --no-update \
-        --fail --json --concurrency=2 "$scratch/source"
+    for source in index worktree; do
+        if [[ $(cat "$scratch/$source.status") =~ ^[01]$ ]]; then
+            tool "TruffleHog $source" trufflehog filesystem --no-verification --no-update \
+                --fail --json --concurrency=2 "$scratch/$source"
+        else
+            printf '  UNAVAILABLE TruffleHog %s (incomplete snapshot)\n' "$source"
+            unavailable=1
+        fi
+    done
+else
+    skip 'Cisco YARA and TruffleHog file snapshots'
 fi
 
 printf '%s\n' '[7/7] Shell 스크립트 검사'
