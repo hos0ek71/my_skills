@@ -1,5 +1,6 @@
 # Local Job Search dependencies, credentials and data
 /.venv/
+/job-serch/.venv
 __pycache__/
 *.py[cod]
 .env

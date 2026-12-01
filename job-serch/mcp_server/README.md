@@ -2,7 +2,7 @@
 
 ## 처음 한 번
 
-[터널 설치](../../README.md#최초-설치-macos) 후 저장소 루트에서 [`./start.sh`](../../README.md#터널-시작과-업데이트)를 실행해 Mac의 `server.py`를 연결한다. 실행 프로필에는 Mac의 Python과 서버 경로를 설정한다. 서버가 실행될 때 쓰는 `JOB_SEARCH_DATA`의 기본값은 `~/.job-search-mcp`다.
+[터널 설치](../../README.md#최초-설치-macos) 후 `job-serch/`에서 [`./start.sh`](../../README.md#터널-시작과-업데이트)를 실행해 Mac의 `server.py`를 연결한다. 실행 프로필에는 Mac의 Python과 서버 경로를 설정한다. 서버가 실행될 때 쓰는 `JOB_SEARCH_DATA`의 기본값은 `~/.job-search-mcp`다.
 
 ```sh
 mkdir -m 700 -p ~/Downloads/job-search-inputs
@@ -116,7 +116,7 @@ notion_revision = hashlib.sha256(encoded).hexdigest()
 
 기존 17개 도구는 남아 있다. 평가 큐가 활성화된 Run의 판정은 해당 큐로 제출한다. `download_results`는 서버가 검증한 CSV의 정확한 바이트를 제공한다. ChatGPT의 사용자 다운로드 여부를 서버가 확인할 수 있는 신호는 없다.
 
-저장소 루트의 `./start.sh`는 기존 stdio 방식의 `job-search` 프로필을 검사하고 시작한다. MCP 서버의 평가 SQLite와 복구 초기화는 기존 진입점에서 처리한다. OAuth를 설정한 HTTP 프로필은 위 Work 절차를 사용한다. [시작 옵션과 키체인 설정](../../README.md#터널-시작과-업데이트) · [v11 설계 및 검증](../EVALUATION-V11.md)
+`job-serch/start.sh` (루트 `start.sh`도 호환 지원)는 기존 stdio 방식의 `job-search` 프로필을 검사하고 시작한다. MCP 서버의 평가 SQLite와 복구 초기화는 기존 진입점에서 처리한다. OAuth를 설정한 HTTP 프로필은 위 Work 절차를 사용한다. [시작 옵션과 키체인 설정](../../README.md#터널-시작과-업데이트) · [v11 설계 및 검증](../EVALUATION-V11.md)
 
 ## 원클릭 실행 화면
 

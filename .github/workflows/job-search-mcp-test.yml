@@ -35,11 +35,12 @@ jobs:
       - name: Validate the Job Search launcher without credentials
         run: |
           bash -n start.sh
+          bash -n job-serch/start.sh
           if ! command -v shellcheck >/dev/null; then
             sudo apt-get update
             sudo apt-get install -y shellcheck
           fi
-          shellcheck start.sh
+          shellcheck start.sh job-serch/start.sh
           python -m unittest discover -s job-serch/launcher_tests -v
       - run: python -m pip install --require-hashes -r job-serch/mcp_server/requirements.txt
       - run: python -m unittest discover -s job-serch/mcp_server -v
