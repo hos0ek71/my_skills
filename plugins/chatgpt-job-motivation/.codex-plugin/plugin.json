@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "description": "채용 상세공고와 회사 자료를 조사하고 연결된 Notion의 지원자 경험을 대조해 회사별 지원동기 두 편을 한국어 채팅 표로 제공합니다.",
   "author": {"name": "hos0ek71"},
-  "repository": "https://github.com/hos0ek71/my_skiils",
+  "repository": "https://github.com/hos0ek71/my_skills",
   "skills": "./skills/",
   "interface": {
     "displayName": "회사별 지원동기",

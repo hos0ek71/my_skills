@@ -37,7 +37,7 @@ P0·P1은 각 항목에 **코드 경로·줄, 관련 요구사항 또는 계약,
 GitHub 앱을 사용할 수 있는 대화에서는 권한이 있는 저장소와 커밋을 지정한다. 지정한 버전의 파일·차이를 확인할 수 없으면 검토자가 읽을 수 있도록 같은 SHA에서 뽑은 공통 문서, 하위 지침, 승인된 작업 명세와 변경 파일·테스트 증거를 전달한다. 전달 전에 개인정보, 인증정보, 운영 데이터와 과거 민감한 삭제 줄을 가린다. [ChatGPT의 GitHub 접근 범위](https://help.openai.com/en/articles/11145903-connecting-github-to-chatgpt)
 
 ```text
-저장소 hos0ek71/my_skiils · 기준 SHA <BASE> · 명세 확정 SHA <SPEC> · 검토 HEAD <HEAD>
+저장소 hos0ek71/my_skills · 기준 SHA <BASE> · 명세 확정 SHA <SPEC> · 검토 HEAD <HEAD>
 AGENTS.md, 관련 하위 지침, docs/REQUIREMENTS.md, docs/ARCHITECTURE.md,
 docs/DECISIONS.md, docs/REVIEW_POLICY.md, <작업 명세 경로>를 먼저 읽어 줘.
 확인 가능한 파일과 SHA를 적고, 승인된 완료 기준에 변경과 증거를 대조해 줘.

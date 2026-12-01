@@ -80,7 +80,7 @@ flowchart LR
 
 ### CI 및 추가 운영 확인
 
-- Mac에서 MCP, 하네스, 추출, 순위 검증, CSV 비교, 잡플래닛 테스트 총 107개가 통과했다. GitHub Actions에서 PR의 MCP 도구 계약, 패키지 동기화와 하네스 검사도 통과했다. [PR 검사](https://github.com/hos0ek71/my_skiils/pull/11/checks)
+- Mac에서 MCP, 하네스, 추출, 순위 검증, CSV 비교, 잡플래닛 테스트 총 107개가 통과했다. GitHub Actions에서 PR의 MCP 도구 계약, 패키지 동기화와 하네스 검사도 통과했다. [PR 검사](https://github.com/hos0ek71/my_skiils_private/pull/11/checks)
 - 전체 파일로 시작한 검증 전용 라이브 Collect는 163건에서 종료해 중간 파일을 보존했다. 수집 상태는 혼합 55건, 텍스트 45건, 이미지 40건, 본문 없음 22건, 요청 실패 1건이었다. 이 작업으로 전량 평가 또는 채팅 파일 전달을 확인하지는 않았다.
 
 ### PR #11 리뷰 반영

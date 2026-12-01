@@ -8,7 +8,7 @@
 2. **Settings → Plugins → Notion**에서 경력·프로젝트 페이지를 읽을 수 있는 계정을 연결한다. 이미 연결했다면 같은 채팅에서 해당 페이지를 열 수 있는지 확인한다. ‘프로젝트·경험 증빙’처럼 알아볼 수 있는 이름이 있으면 검색할 수 있다. 동명 페이지가 있으면 첫 대화에서 원하는 페이지 링크를 알려 준다. 반복해서 쓸 경우 비공개 ChatGPT 프로젝트의 지침에 두 페이지 링크를 넣어 둬도 된다. [Notion 연결 안내](https://help.openai.com/en/articles/12532955-notion-app-and-setup-in-chatgpt)
 3. 웹 검색과 이미지 열람이 가능한 채팅에서 `@`를 입력하고 **회사별 지원동기**를 선택한다. 필요하면 같은 대화에서 Notion도 선택한다.
 
-GitHub에서 버전을 관리하는 워크스페이스는 ZIP 업로드 대신 **Admin Console → Plugins → Add → Import marketplace**를 사용할 수 있다. Source는 `https://github.com/hos0ek71/my_skiils`, Path는 `plugins`, Branch는 `main`이다. 가져오기 결과에서 **회사별 지원동기**를 확인한 뒤 설치한다. 비공개 저장소라면 가져오는 GitHub 계정에 읽기 권한이 필요하다. [GitHub 가져오기 안내](https://help.openai.com/en/articles/20001504-importing-and-syncing-plugin-marketplaces-from-github)
+GitHub에서 버전을 관리하는 워크스페이스는 ZIP 업로드 대신 **Admin Console → Plugins → Add → Import marketplace**를 사용할 수 있다. Source는 `https://github.com/hos0ek71/my_skills`, Path는 `plugins`, Branch는 `main`이다. 가져오기 결과에서 **회사별 지원동기**를 확인한 뒤 설치한다. 비공개 저장소라면 가져오는 GitHub 계정에 읽기 권한이 필요하다. [GitHub 가져오기 안내](https://help.openai.com/en/articles/20001504-importing-and-syncing-plugin-marketplaces-from-github)
 
 ## 사용할 때
 
