@@ -41,6 +41,15 @@ trace = Path(os.environ["TEST_TRACE"])
 cmd = sys.argv[1]
 key = os.environ.get("CONTROL_PLANE_API_KEY")
 assert not key or key not in sys.argv
+# Model the upstream CLI: an explicit empty path overrides environment/profile;
+# a nonempty path is a literal file name, including the string "stdout".
+if cmd in ("doctor", "run"):
+    file_flags = [arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--log.file=")]
+    log_file = file_flags[-1] if file_flags else os.environ.get("LOG_FILE", "")
+    if log_file:
+        Path(log_file).write_text("synthetic log")
+    assert "--log.http-raw-unsafe=false" in sys.argv
+    assert "--tracing.enabled=false" in sys.argv
 with trace.open("a") as f:
     f.write("tunnel " + cmd + "\\n")
 if cmd == "profiles":
@@ -407,3 +416,16 @@ exec "{real}" "$@"
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("심볼릭 링크", result.stderr)
         self.assertNotIn("tunnel run", self.history())
+
+
+    def test_tunnel_logs_use_masked_stream_and_keep_checkout_clean(self):
+        env = {**self.env, "LOG_FILE": str(self.repo/"env.log")}
+        for args in ((), ("--no-update",)):
+            result = self.run_start(*args, env=env)
+            self.successful(result)
+            self.assertIn("tunnel started [가림]", result.stdout)
+            self.assertFalse((self.repo/"stdout").exists())
+            self.assertFalse((self.repo/"env.log").exists())
+            self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.history().count("tunnel doctor"), 2)
+        self.assertEqual(self.history().count("tunnel run"), 2)

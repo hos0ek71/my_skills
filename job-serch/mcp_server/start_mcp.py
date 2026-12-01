@@ -31,7 +31,8 @@ DEFAULT_DATA = "~/.job-search-mcp"
 DEFAULT_INBOX = "~/Downloads/job-search-inputs"
 TUNNEL_FLAGS = (
     "--profile", PROFILE, "--control-plane.api-key", f"env:{KEY_NAME}",
-    "--log.file=stdout", "--log.http-raw-unsafe=false", "--tracing.enabled=false",
+    # Empty overrides a profile or LOG_FILE path; literal "stdout" is a file.
+    "--log.file=", "--log.http-raw-unsafe=false", "--tracing.enabled=false",
 )
 KEY_PATTERN = re.compile(r"\bsk-[A-Za-z0-9_-]{12,}")
 
