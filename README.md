@@ -71,7 +71,7 @@ ChatGPT가 Notion 조회와 공고별 판단을 담당하며, MCP 서버는 정�
 Python 3.10 이상, Git, 공식 [tunnel-client](https://github.com/openai/tunnel-client), 커스텀 MCP 등록 및 Notion 연결이 가능한 ChatGPT 환경이 필요하다. 터널 클라이언트는 OS·CPU에 맞는 공식 배포 파일을 사용한다.
 
 ```bash
-git clone --no-recurse-submodules https://github.com/hos0ek71/my_skiils.git ~/job-search-mcp
+git clone --no-recurse-submodules https://github.com/hos0ek71/my_skills.git ~/job-search-mcp
 cd ~/job-search-mcp
 ```
 
@@ -173,7 +173,7 @@ v10에서 도입한 Events는 인증된 Streamable HTTP 연결에 Work 이벤트
 | 최신 GitHub Actions 전체 테스트 통과 | 미확인 |
 | ChatGPT 내 실제 다운로드용 파일 첨부 | 미완료 |
 
-바이트 재조립과 독립 해시 계산은 실제 성공했으나 사용자에게 파일을 첨부하는 단계까지 성공한 것은 아니다. 서버의 `server_terminal=true`는 사용자 전달 완료와 다르다. `partial`은 제한된 평가 결과이며 모든 공고를 검토했다는 뜻이 아니다. [CI 실행 내역](https://github.com/hos0ek71/my_skiils/actions/workflows/job-search-mcp-test.yml)과 로컬 테스트 명령을 별도로 확인한다.
+바이트 재조립과 독립 해시 계산은 실제 성공했으나 사용자에게 파일을 첨부하는 단계까지 성공한 것은 아니다. 서버의 `server_terminal=true`는 사용자 전달 완료와 다르다. `partial`은 제한된 평가 결과이며 모든 공고를 검토했다는 뜻이 아니다. [CI 실행 내역](https://github.com/hos0ek71/my_skills/actions/workflows/job-search-mcp-test.yml)과 로컬 테스트 명령을 별도로 확인한다.
 
 ## 보안 및 알려진 한계
 
