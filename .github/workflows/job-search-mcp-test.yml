@@ -2,14 +2,12 @@ name: Job search MCP offline tests
 on:
   push:
     paths:
-      - "start.sh"
       - ".gitignore"
       - "job-serch/**"
       - "plugins/chatgpt-job-search/**"
       - ".github/workflows/job-search-mcp-test.yml"
   pull_request:
     paths:
-      - "start.sh"
       - ".gitignore"
       - "job-serch/**"
       - "plugins/chatgpt-job-search/**"
@@ -28,18 +26,19 @@ jobs:
           git init --bare "$RUNNER_TEMP/source.git"
           git -C "$RUNNER_TEMP/source.git" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --depth=1 --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           test "$(git -C "$RUNNER_TEMP/source.git" rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
-          git -C "$RUNNER_TEMP/source.git" archive "$GITHUB_SHA" start.sh .gitignore job-serch plugins/chatgpt-job-search | tar -xf -
+          git -C "$RUNNER_TEMP/source.git" archive "$GITHUB_SHA" .gitignore job-serch plugins/chatgpt-job-search | tar -xf -
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
       - name: Validate the Job Search launcher without credentials
         run: |
-          bash -n start.sh
+          test ! -e start.sh
+          bash -n job-serch/start.sh
           if ! command -v shellcheck >/dev/null; then
             sudo apt-get update
             sudo apt-get install -y shellcheck
           fi
-          shellcheck start.sh
+          shellcheck job-serch/start.sh
           python -m unittest discover -s job-serch/launcher_tests -v
       - run: python -m pip install --require-hashes -r job-serch/mcp_server/requirements.txt
       - run: python -m unittest discover -s job-serch/mcp_server -v

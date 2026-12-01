@@ -14,10 +14,10 @@ HELP
     exit 0
 fi
 
-root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+module="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 if ! command -v python3 >/dev/null 2>&1; then
     printf '%s\n' '오류 — Python 3.10 이상을 설치하고 python3를 PATH에 추가하세요.' >&2
     exit 1
 fi
 
-exec python3 -I -B "$root/job-serch/mcp_server/start_mcp.py" "$@"
+exec python3 -I -B "$module/mcp_server/start_mcp.py" "$@"

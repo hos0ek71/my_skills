@@ -53,7 +53,7 @@ elif cmd == "doctor":
        "failed_checks":["health_listener"] if fail else [],
        "checks":[{"id":"config_source", "status":"PASS", "summary":"profile: job-search"},
                  {"id":"mcp_target", "status":"PASS", "summary":
-                     os.environ.get("TEST_TARGET", str(Path.cwd()/".venv/bin/python")+" "+str(Path.cwd()/"job-serch/mcp_server/server.py"))},
+                     os.environ.get("TEST_TARGET", str(Path.cwd()/"job-serch/.venv/bin/python")+" "+str(Path.cwd()/"job-serch/mcp_server/server.py"))},
                  {"id":"health_listener", "status":"FAIL" if fail else "PASS",
                      "summary": "health address busy " + key if fail else "will bind http://127.0.0.1:8080"}]}))
     sys.exit(1 if fail else 0)
@@ -98,7 +98,7 @@ class LauncherTest(unittest.TestCase):
         self.env.update(HOME=str(self.home), PATH=str(self.bin)+os.pathsep+os.environ["PATH"],
                         CONTROL_PLANE_API_KEY=TOKEN, TEST_TRACE=str(self.trace),
                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-        for name in ("start.sh", ".gitignore", "job-serch/mcp_server/start_mcp.py"):
+        for name in ("job-serch/start.sh", ".gitignore", "job-serch/mcp_server/start_mcp.py"):
             source = SOURCE/name
             if source.is_file():
                 target = self.repo/name
@@ -126,9 +126,7 @@ else:
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "launcher@example.test")
         self.git("add", "--", "job-serch")
-        for name in ("start.sh", ".gitignore"):
-            if (self.repo/name).is_file():
-                self.git("add", "--", name)
+        self.git("add", "--", ".gitignore")
         self.git("commit", "-m", "fixture")
         self.git("init", "--bare", str(self.remote))
         self.git("remote", "add", "origin", str(self.remote))
@@ -143,15 +141,15 @@ else:
         return subprocess.check_output(["git", *args], cwd=root or self.repo, env=self.env,
                                        stderr=subprocess.STDOUT, text=True).strip()
 
-    def stub_venv(self):
-        venv = self.repo/".venv"
+    def stub_venv(self, relative="job-serch/.venv"):
+        venv = self.repo/relative
         (venv/"bin").mkdir(parents=True, exist_ok=True)
         self.program(venv/"bin/python", FAKE_PYTHON)
         (venv/"pyvenv.cfg").write_text("home = fixture\n")
         (venv/"installed.txt").write_bytes(self.requirements.read_bytes())
 
     def run_start(self, *args, env=None):
-        return subprocess.run([str(self.repo/"start.sh"), *args], cwd=self.workspace, env=env or self.env,
+        return subprocess.run([str(self.repo/"job-serch/start.sh"), *args], cwd=self.workspace, env=env or self.env,
                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=12)
 
     def history(self):
@@ -226,7 +224,7 @@ else:
         self.assertEqual(self.git("rev-parse","HEAD"), before)
 
     def test_missing_venv_is_created_only_when_starting(self):
-        shutil.rmtree(self.repo/".venv")
+        shutil.rmtree(self.repo/"job-serch/.venv")
         real = shutil.which("python3")
         self.program(self.bin/"python3", f'''#!/bin/bash
 if [[ "${{1-}}" = "-m" && "${{2-}}" = "venv" ]]; then
@@ -240,9 +238,13 @@ exec "{real}" "$@"
 ''')
         self.program(self.home/"fake-python", FAKE_PYTHON.replace("#!/usr/bin/env python3", "#!"+real))
         self.assertNotEqual(self.run_start("--check").returncode, 0)
-        self.assertFalse((self.repo/".venv").exists())
-        self.successful(self.run_start("--no-update"))
+        self.assertFalse((self.repo/"job-serch/.venv").exists())
+        target = self.repo/"job-serch/.venv/bin/python"
+        env = {**self.env, "TEST_TARGET": str(target) + " " + str(self.repo/"job-serch/mcp_server/server.py")}
+        self.successful(self.run_start("--no-update", env=env))
         self.assertIn("venv created", self.history())
+        self.assertTrue(target.is_file())
+        self.assertFalse((self.repo/".venv").exists())
 
     def test_missing_key_fails_headless_and_keychain_supply_is_masked(self):
         keyless = self.env.copy()
@@ -258,7 +260,7 @@ exec "{real}" "$@"
         keyless.pop("CONTROL_PLANE_API_KEY")
         pid, fd = pty.fork()
         if pid == 0:
-            os.execve(self.repo/"start.sh", ["start.sh","--no-update"], keyless)
+            os.execve(self.repo/"job-serch/start.sh", ["start.sh","--no-update"], keyless)
         output = bytearray()
         supplied = False
         try:
@@ -316,7 +318,7 @@ exec "{real}" "$@"
         self.assertNotIn("tunnel doctor", self.history())
 
     def test_concurrent_start_and_ctrl_c_release_the_lock(self):
-        with subprocess.Popen([self.repo/"start.sh","--no-update"], cwd=self.repo,
+        with subprocess.Popen([self.repo/"job-serch/start.sh","--no-update"], cwd=self.repo,
                  env={**self.env,"TEST_RUN_WAIT":"1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             try:
                 deadline = time.monotonic()+7
@@ -364,8 +366,44 @@ exec "{real}" "$@"
         self.assertNotIn("tunnel doctor", self.history())
 
     def test_test_mode_never_installs_into_the_operating_environment(self):
-        (self.repo/".venv/installed.txt").unlink()
+        (self.repo/"job-serch/.venv/installed.txt").unlink()
         result = self.run_start("--test")
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.repo/".venv/installed.txt").exists())
+        self.assertFalse((self.repo/"job-serch/.venv/installed.txt").exists())
         self.assertNotIn("tunnel", self.history())
+
+    def test_module_is_only_entry_and_venv_is_ignored(self):
+        self.assertFalse((SOURCE/"start.sh").exists())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.successful(self.run_start("--no-update"))
+        self.assertFalse((self.repo/".venv").exists())
+
+    def test_root_venv_is_not_used_or_modified(self):
+        self.stub_venv(".venv")
+        legacy = self.repo/".venv/installed.txt"
+        legacy.write_text("legacy fixture")
+        self.successful(self.run_start("--no-update"))
+        self.assertEqual(legacy.read_text(), "legacy fixture")
+        shutil.rmtree(self.repo/"job-serch/.venv")
+        result = self.run_start("--check")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(".venv", result.stderr)
+        self.assertFalse((self.repo/"job-serch/.venv").exists())
+        self.assertEqual(legacy.read_text(), "legacy fixture")
+
+    def test_legacy_profile_is_rejected(self):
+        self.stub_venv(".venv")
+        env = {**self.env, "TEST_TARGET": str(self.repo/".venv/bin/python") + " " + str(self.repo/"job-serch/mcp_server/server.py")}
+        result = self.run_start("--no-update", env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("프로필 대상", result.stderr)
+        self.assertNotIn("tunnel run", self.history())
+
+    def test_module_venv_symlink_is_rejected(self):
+        shutil.rmtree(self.repo/"job-serch/.venv")
+        self.stub_venv(".venv")
+        (self.repo/"job-serch/.venv").symlink_to(self.repo/".venv", target_is_directory=True)
+        result = self.run_start("--no-update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("심볼릭 링크", result.stderr)
+        self.assertNotIn("tunnel run", self.history())

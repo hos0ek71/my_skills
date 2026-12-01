@@ -21,10 +21,12 @@ PROFILE = "job-search"
 KEY_NAME = "CONTROL_PLANE_API_KEY"
 SERVICE = "Job Search MCP Runtime"
 ROOT = Path(__file__).resolve().parents[2]
-SERVER = ROOT / "job-serch/mcp_server/server.py"
+MODULE = ROOT / "job-serch"
+SERVER = MODULE / "mcp_server/server.py"
 REQUIREMENTS = SERVER.with_name("requirements.txt")
-HARNESS = ROOT / "job-serch/harness/run.py"
-PYTHON = ROOT / ".venv/bin/python"
+HARNESS = MODULE / "harness/run.py"
+VENV = MODULE / ".venv"
+PYTHON = VENV / "bin/python"
 DEFAULT_DATA = "~/.job-search-mcp"
 DEFAULT_INBOX = "~/Downloads/job-search-inputs"
 TUNNEL_FLAGS = (
@@ -183,7 +185,7 @@ def validate_files():
 def prepare_python(env, *, check=False):
     if sys.version_info < (3, 10):
         raise StartError("Python 3.10 이상이 필요합니다.")
-    venv = ROOT / ".venv"
+    venv = VENV
     if venv.is_symlink():
         raise StartError(".venv가 심볼릭 링크입니다. 저장소 안의 가상환경을 사용하세요.")
     if not venv.exists():
@@ -290,7 +292,7 @@ def diagnose(executable, env, key):
     if (len(command) < 2 or Path(os.path.abspath(command[0])) != PYTHON
             or Path(os.path.abspath(command[-1])) != SERVER
             or any(flag not in {"-I", "-B", "-u"} for flag in command[1:-1])):
-        raise StartError("프로필 대상이 현재 체크아웃의 .venv/bin/python과 server.py가 아닙니다. job-search의 stdio 설정을 확인하세요.")
+        raise StartError("프로필 대상이 현재 job-serch/.venv/bin/python과 server.py가 아닙니다. job-search의 stdio 설정을 확인하세요.")
     print("  doctor 통과 · 현재 체크아웃의 표준 입출력 서버 확인", flush=True)
     health = checks.get("health_listener", {}).get("summary", "")
     if health.startswith("will bind http://127.0.0.1:"):

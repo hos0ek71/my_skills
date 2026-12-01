@@ -71,23 +71,23 @@ ChatGPT가 Notion 조회와 공고별 판단을 담당하며, MCP 서버는 정�
 Python 3.10 이상, Git, 공식 [tunnel-client](https://github.com/openai/tunnel-client), 커스텀 MCP 등록 및 Notion 연결이 가능한 ChatGPT 환경이 필요하다. 터널 클라이언트는 OS·CPU에 맞는 공식 배포 파일을 사용한다.
 
 ```bash
-git clone --no-recurse-submodules https://github.com/hos0ek71/my_skills.git ~/job-search-mcp
-cd ~/job-search-mcp
+git clone --no-recurse-submodules https://github.com/hos0ek71/my_skills.git ~/my_skills
+cd ~/my_skills/job-serch
 ```
 
-이미 `job-search` 프로필이 있으면 아래 프로필 생성 단계를 건너뛴다. 새 터널은 [터널 관리](https://platform.openai.com/settings/organization/tunnels)에서 생성하고 [Runtime API Key 관리](https://platform.openai.com/settings/organization/api-keys)에서 해당 터널을 사용할 수 있는 키를 준비한다. 프로필의 main 채널은 이 체크아웃의 `.venv/bin/python`과 `job-serch/mcp_server/server.py`를 사용한다. [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+이미 `job-search` 프로필이 있으면 신규 터널 생성 단계를 건너뛰고 아래 이전 안내에 따라 기존 프로필의 stdio 명령 경로만 확인하거나 변경한다. 기존 프로필을 덮어쓰지 않는다. 새 터널은 [터널 관리](https://platform.openai.com/settings/organization/tunnels)에서 생성하고 [Runtime API Key 관리](https://platform.openai.com/settings/organization/api-keys)에서 해당 터널을 사용할 수 있는 키를 준비한다. 신규 설치의 프로필 main 채널은 `job-serch/.venv/bin/python`과 `job-serch/mcp_server/server.py`의 절대경로를 사용한다. [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 
 ```bash
 python3 -m venv .venv
 tunnel-client init --sample sample_mcp_stdio_local --profile job-search \
   --tunnel-id '<your-tunnel-id>' \
-  --mcp-command "$PWD/.venv/bin/python $PWD/job-serch/mcp_server/server.py"
+  --mcp-command "$PWD/.venv/bin/python $PWD/mcp_server/server.py"
 ```
 
 ## 터널 시작과 업데이트
 
 ```bash
-cd ~/job-search-mcp
+cd ~/my_skills/job-serch
 ./start.sh
 ```
 
@@ -99,7 +99,9 @@ cd ~/job-search-mcp
 | `--test` | 준비된 가상환경에서 임시 Run 디렉터리로 MCP 서버와 하네스 테스트를 실행한다. 원격 Git과 터널에 연결하거나 패키지를 설치하지 않는다. |
 | `--help` | 사용법을 출력한다. |
 
-시작 모드는 필요한 경우에만 `.venv`와 비공개 입력 폴더를 만든다. pip 22.2 이상의 오프라인 dry-run으로 현재 패키지가 해시로 고정된 `requirements.txt`를 만족하는지 확인하고, 필요한 경우 같은 버전을 해시 검증과 함께 설치한다. Git 변경이나 미추적 파일이 있으면 `git status --short`로 확인한다. 기본 모드는 깨끗한 `main` 체크아웃을 사용하며, 로컬 커밋이 앞서거나 이력이 갈라져 있으면 중단한다.
+유일한 실행 진입점은 `job-serch/start.sh`다. Git 확인과 업데이트는 저장소 루트에서 수행한다. 시작 모드는 필요한 경우에만 `job-serch/.venv`와 비공개 입력 폴더를 만든다. 기존 루트 가상환경은 사용하지 않으며 자동 삭제하지 않는다. 잘못된 환경이나 프로필 대상은 중단한다. pip 22.2 이상의 오프라인 dry-run으로 현재 패키지가 해시로 고정된 `requirements.txt`를 만족하는지 확인하고, 필요한 경우 같은 버전을 해시 검증과 함께 설치한다. Git 변경이나 미추적 파일이 있으면 `git status --short`로 확인한다. 기본 모드는 깨끗한 `main` 체크아웃을 사용하며, 로컬 커밋이 앞서거나 이력이 갈라져 있으면 중단한다.
+
+기존 설치에서 전환하려면 진행 중인 Run을 확인하고 터널을 종료한다. 기존 체크아웃·프로필 및 로컬 설정을 백업한 뒤 위 clone 명령으로 `~/my_skills`에 새 체크아웃을 준비한다. `~/my_skills/job-serch`에서 `python3 -m venv .venv`로 환경을 새로 만든다. 기존 가상환경을 이동하지 않는다. 기존 `job-search` 프로필의 stdio 실행 명령만 새 Python·server.py 경로로 맞추고, 기존 터널 ID와 인증 설정을 유지한다. `./start.sh`의 doctor 및 준비 상태와 ChatGPT 읽기 전용 조회를 확인하기 전에는 백업을 지우지 않는다. 롤백할 때는 터널을 종료하고 원래 체크아웃 경로·프로필을 복원한다. 자동으로 프로필을 수정하거나 기존 환경을 삭제하지 않는다.
 
 기본 데이터 폴더는 `~/.job-search-mcp`, 입력 폴더는 `~/Downloads/job-search-inputs`다. 기존 `JOB_SEARCH_DATA`·`JOB_SEARCH_INBOX` 설정은 그대로 적용된다. 같은 데이터 경로를 쓰는 서버나 하네스, 같은 프로필의 터널 또는 다른 터미널에서 이 스크립트가 이미 실행 중이면 중단한다. 터널은 포그라운드에서 실행한다. 연결을 유지해야 하는 Run의 상태를 확인한 뒤 Ctrl+C를 누르면 이 스크립트로 시작한 터널에 종료 신호가 전달된다.
 

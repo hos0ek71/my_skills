@@ -9,7 +9,7 @@ flowchart LR
     Host["ChatGPT · Work"] -->|"사용자 요청 · 판정"| MCP["Job Search MCP"]
     Host -->|"권한 있는 조회"| Notion["Notion 근거"]
     Input["로컬 스냅샷 · staged batch · 첨부"] --> MCP
-    Start["start.sh · start_mcp.py"] -->|"Secure MCP Tunnel · stdio"| MCP
+    Start["job-serch/start.sh · start_mcp.py"] -->|"Secure MCP Tunnel · stdio"| MCP
     MCP --> Harness["검증 하네스"]
     Harness --> Collector["Build → Collect → Pack"]
     Collector --> Review["v11 평가 큐 · SQLite"]
@@ -23,7 +23,7 @@ flowchart LR
 | [`runner.py`](../job-serch/mcp_server/runner.py), [`harness/run.py`](../job-serch/harness/run.py) | 입력 검증·저장, 실행 및 재개, 단계별 manifest·해시와 산출물 검증. 하네스는 원본 추출·수집·배치·출력 스크립트를 호출한다. |
 | [`review_flow.py`](../job-serch/mcp_server/review_flow.py), [`review.py`](../job-serch/mcp_server/review.py), [`events.py`](../job-serch/mcp_server/events.py) | 평가 기준 지문, 임대·판정 체크포인트·진행률, 승인된 이벤트 구독과 전송을 담당한다. 평가 완료 후 하네스가 Outputs를 검증한다. |
 | [`launcher.html`](../job-serch/mcp_server/launcher.html), [`review_dashboard.html`](../job-serch/mcp_server/review_dashboard.html) | MCP Apps의 시작 UI와 진행률 UI. 선택된 호스트에 사용자 시작 의사를 전달하고 도구 상태를 표시한다. |
-| [`start.sh`](../start.sh), [`start_mcp.py`](../job-serch/mcp_server/start_mcp.py) | Bash 진입점이 Python 런처로 위임한다. 체크아웃, 잠금·중복 실행, 가상환경·해시 고정 의존성, Keychain 또는 운영 키 입력 및 터널 진단·시작을 조정한다. |
+| [`job-serch/start.sh`](../job-serch/start.sh), [`start_mcp.py`](../job-serch/mcp_server/start_mcp.py) | 모듈 Bash 진입점만 Python 런처로 위임하며 `job-serch/.venv`만 사용한다. 체크아웃, 잠금·중복 실행, 가상환경·해시 고정 의존성, Keychain 또는 운영 키 입력 및 터널 진단·시작을 조정한다. |
 
 Notion 근거는 연결된 호스트에서 읽고 서버에는 지원 회사 배열, 실제 조회 범위 및 필요한 지문을 전달한다. 로컬 Run과 SQLite가 재개에 필요한 상태를 갖는다. 진행률 조회와 사용자에게 결과 파일이 전달됐는지는 각각 확인한다. 원격 실행용 [수동 Workflow](../.github/workflows/job-search-remote.yml)는 별도의 승인된 입력 경로다. [MCP 운영 가이드](../job-serch/mcp_server/README.md) · [평가 설계](../job-serch/EVALUATION-V11.md)
 
