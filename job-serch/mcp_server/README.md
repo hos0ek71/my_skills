@@ -116,7 +116,7 @@ notion_revision = hashlib.sha256(encoded).hexdigest()
 
 기존 17개 도구는 남아 있다. 평가 큐가 활성화된 Run의 판정은 해당 큐로 제출한다. `download_results`는 서버가 검증한 CSV의 정확한 바이트를 제공한다. ChatGPT의 사용자 다운로드 여부를 서버가 확인할 수 있는 신호는 없다.
 
-`job-serch/start.sh` (루트 `start.sh`도 호환 지원)는 기존 stdio 방식의 `job-search` 프로필을 검사하고 시작한다. MCP 서버의 평가 SQLite와 복구 초기화는 기존 진입점에서 처리한다. OAuth를 설정한 HTTP 프로필은 위 Work 절차를 사용한다. [시작 옵션과 키체인 설정](../../README.md#터널-시작과-업데이트) · [v11 설계 및 검증](../EVALUATION-V11.md)
+`job-serch/start.sh`는 기존 stdio 방식의 `job-search` 프로필을 검사하고 시작한다. MCP 서버의 평가 SQLite와 복구 초기화는 기존 진입점에서 처리한다. OAuth를 설정한 HTTP 프로필은 위 Work 절차를 사용한다. [시작 옵션과 키체인 설정](../../README.md#터널-시작과-업데이트) · [v11 설계 및 검증](../EVALUATION-V11.md)
 
 ## 원클릭 실행 화면
 

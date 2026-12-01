@@ -25,12 +25,7 @@ MODULE = ROOT / "job-serch"
 SERVER = MODULE / "mcp_server/server.py"
 REQUIREMENTS = SERVER.with_name("requirements.txt")
 HARNESS = MODULE / "harness/run.py"
-MODULE_VENV = MODULE / ".venv"
-LEGACY_VENV = ROOT / ".venv"
-# Keep existing installs working; never move a virtualenv or rewrite a profile.
-# A present (even dangling) module symlink must fail validation, not fall back.
-VENV = (MODULE_VENV if MODULE_VENV.exists() or MODULE_VENV.is_symlink()
-        or not (LEGACY_VENV.exists() or LEGACY_VENV.is_symlink()) else LEGACY_VENV)
+VENV = MODULE / ".venv"
 PYTHON = VENV / "bin/python"
 DEFAULT_DATA = "~/.job-search-mcp"
 DEFAULT_INBOX = "~/Downloads/job-search-inputs"
@@ -297,7 +292,7 @@ def diagnose(executable, env, key):
     if (len(command) < 2 or Path(os.path.abspath(command[0])) != PYTHON
             or Path(os.path.abspath(command[-1])) != SERVER
             or any(flag not in {"-I", "-B", "-u"} for flag in command[1:-1])):
-        raise StartError("프로필 대상이 선택한 가상환경의 bin/python과 현재 server.py가 아닙니다. job-search의 stdio 설정을 확인하세요.")
+        raise StartError("프로필 대상이 현재 job-serch/.venv/bin/python과 server.py가 아닙니다. job-search의 stdio 설정을 확인하세요.")
     print("  doctor 통과 · 현재 체크아웃의 표준 입출력 서버 확인", flush=True)
     health = checks.get("health_listener", {}).get("summary", "")
     if health.startswith("will bind http://127.0.0.1:"):

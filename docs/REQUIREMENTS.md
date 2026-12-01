@@ -59,7 +59,7 @@
 |---|---|
 | SE-01 | 기준 브랜치의 오프라인 CI는 하네스·MCP 계약, 런처, 패키지 및 관련 회귀를 검사한다. 권한·외부 입력·비밀정보를 다루는 변경은 대상 커밋에서 실제 사용 가능한 검사를 명세에 지정한다. 이력과 공개 적합성은 소스 변경의 기본 CI와 함께 별도 근거를 확인한다. |
 | SE-02 | 기본 PR 검사와 전체 이력의 공개 전 심화 검사를 구분한다. 작업 트리와 Git Index의 실제 blob을 독립적으로 검사한다. 심화 검사 결과, 외부 코드 권리와 운영 호환성은 공개 판단에 포함한다. |
-| ST-01 | `job-serch/start.sh`는 표준 stdio 터널 운영 진입점이며 루트 `start.sh`는 호환 위임을 유지한다. 신규 환경은 `job-serch/.venv`를 사용하고 기존 루트 환경만 있으면 이를 보존한다. 기본 갱신은 깨끗한 로컬 main에서 fast-forward만 허용한다. `--no-update`, `--check`, `--test`의 동작과 기존 실행 잠금, 키 보호와 마스킹을 유지한다. Job Search와 Workout의 런타임·CI는 각 서비스의 해시 잠금 파일을 사용한다. |
+| ST-01 | `job-serch/start.sh`는 유일한 stdio 터널 운영 진입점이다. 가상환경은 `job-serch/.venv`만 사용하며 기존 루트 환경은 사용하거나 자동 삭제하지 않는다. 기본 갱신은 깨끗한 로컬 main에서 fast-forward만 허용한다. `--no-update`, `--check`, `--test`의 동작과 기존 실행 잠금, 키 보호와 마스킹을 유지한다. Job Search와 Workout의 런타임·CI는 각 서비스의 해시 잠금 파일을 사용한다. |
 
 근거는 [기존 Workflows](../.github/workflows), [보안 검사 운영 가이드](../security/REMEDIATION.md), [시작 안내](../README.md#터널-시작과-업데이트)와 [런처 구현](../job-serch/mcp_server/start_mcp.py)에 있다.
 
@@ -72,5 +72,5 @@
 | Job Search MCP와 하네스 | 저장소 루트에서 `python -m unittest discover -s job-serch/mcp_server`, `python -m unittest discover -s job-serch/harness/tests`. 입력, 수집·순위와 상태를 바꾸면 [하네스 CI](../.github/workflows/job-serch-harness.yml)와 [MCP CI](../.github/workflows/job-search-mcp-test.yml)의 대상 테스트를 확인한다. |
 | Workout MCP | `workout-mcp/`에서 `python -m pytest -q tests`. 격리 PostgreSQL이 필요한 검증은 전용 `WORKOUT_TEST_POSTGRES_DSN`으로 수행하고 브라우저 검증에는 Chromium을 준비한다. [개발 가이드](../workout-mcp/README.md#개발과-테스트) |
 | Job Pipeline와 Job Motivation | 루트에서 `python -m unittest discover -s plugins/chatgpt-job-pipeline/skills/job-pipeline/tests`와 `python -m unittest discover -s plugins/tests`. 패키지 변경은 [ZIP 비교 절차](../.github/workflows/job-motivation.yml)도 적용한다. |
-| 런처 | 루트에서 `bash -n start.sh`, `bash -n job-serch/start.sh`, `shellcheck start.sh job-serch/start.sh`, `python -m unittest discover -s job-serch/launcher_tests`. 준비된 격리 체크아웃에서는 `./start.sh --test`도 실행할 수 있다. |
+| 런처 | 루트에서 `bash -n job-serch/start.sh`, `shellcheck job-serch/start.sh`, `python -m unittest discover -s job-serch/launcher_tests`. 준비된 격리 체크아웃에서는 `./job-serch/start.sh --test`도 실행할 수 있다. |
 | 보안과 문서 | 대상 커밋에서 `./scripts/security-check.sh` 또는 명세에 지정한 `--quick`, `--full`, `--history` 모드를 실행한다. 공개 판단에는 [심화 Workflow](../.github/workflows/public-release-audit.yml)를 확인한다. 문서 변경은 변경 범위, 링크, 검증 명령과 예제에 실데이터가 들어갔는지 점검한다. 실행한 도구와 범위를 실제 결과로 기록한다. |

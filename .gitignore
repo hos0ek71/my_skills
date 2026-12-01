@@ -1,4 +1,5 @@
 # Local Job Search dependencies, credentials and data
+# Ignore abandoned root environments too; the launcher never uses them.
 /.venv/
 /job-serch/.venv
 __pycache__/

@@ -3,7 +3,7 @@
 1. 운영 저장소와 기존 Run, HTML, CSV, SQLite, Notion 및 운동 기록 원본을 현재 비공개 위치에 유지한다. 로컬 이력서 원본은 Git이 추적하지 않는 접근 제한 폴더에 보관한다.
 2. `config/example.json`을 `~/.config/my-skiils/config.json`에 복사한 뒤 소유자는 자신으로, 권한은 `0600`으로 설정한다. 기존 Notion 지원 이력, 취업 기준과 프로젝트 데이터 소스의 하이픈 포함 UUID를 각 항목에 넣는다. 런처가 다른 위치를 사용해야 할 때는 `JOB_SEARCH_CONFIG_FILE`을 설정한다. 사용자 전용 환경에서 `JOB_SEARCH_NOTION_SOURCES`로 세 UUID의 JSON 객체를 지정할 수도 있다.
 3. 이력서 플러그인에는 동일 설정의 `application_paths`를 개인 경로 대응표로 제공한다. 문서 작업 시 `JOB_APPLICATION_DOCUMENT_ROOT`를 승인된 작업 디렉터리로 지정하고, 원본과 출력 작업 폴더를 그 안에 배치한다. Jobstack 원본을 기존에 신뢰하고 설치한 경우 `JOBSTACK_HOME`으로 연결한다.
-4. Secure MCP Tunnel은 `start.sh`의 기존 직렬화된 stdio 프로필로 연결한다. 기존 Keychain 키를 사용한다. `--http`를 사용하는 별도 운영자만 네 가지 OAuth 설정 또는 격리 환경의 개발 토큰을 제공한다.
+4. Secure MCP Tunnel은 `job-serch/start.sh`의 기존 직렬화된 stdio 프로필로 연결한다. 기존 Keychain 키를 사용한다. `--http`를 사용하는 별도 운영자만 네 가지 OAuth 설정 또는 격리 환경의 개발 토큰을 제공한다.
 5. 운동 앱의 공개 자원 URL·issuer·DB 설정은 배포 비밀 설정에 둔다. 표준 Clerk 브라우저 세션에는 별도 audience를 설정할 필요가 없다. 커스텀 브라우저 세션 audience가 필요하면 `WORKOUT_CLERK_SESSION_AUDIENCE`를 MCP 리소스 audience와 다른 문자열로 지정한다. 브라우저가 로그인 세션을 받아 `sid`·`azp`가 포함된 Bearer 요청을 보내는지 스테이징에서 확인한다. `Origin`이 생략되는 일부 Clerk 흐름은 이 특정 웹 API 기준에 맞지 않을 수 있다.
 
 ## 검사 실행
@@ -26,7 +26,7 @@ GitHub 필수 체크 후보는 `Security checks`, `Workout with isolated Postgre
 
 ## 운영 의존성 잠금 파일 갱신
 
-`job-serch/mcp_server/requirements.txt`와 `workout-mcp/requirements.txt`는 직접·전이 의존성과 배포 파일 해시를 포함한다. Workout 브라우저 테스트도 별도 잠금 파일을 설치한다. Job Search의 `start.sh`와 CI는 동일한 잠금 파일을 사용한다. Python 3.10과 3.11 이상에 서로 다른 버전이 필요한 경우 조건을 적용한다.
+`job-serch/mcp_server/requirements.txt`와 `workout-mcp/requirements.txt`는 직접·전이 의존성과 배포 파일 해시를 포함한다. Workout 브라우저 테스트도 별도 잠금 파일을 설치한다. Job Search의 `job-serch/start.sh`와 CI는 동일한 잠금 파일을 사용한다. Python 3.10과 3.11 이상에 서로 다른 버전이 필요한 경우 조건을 적용한다.
 
 ```bash
 uv --version
@@ -48,7 +48,7 @@ Semgrep 자체 규칙에 공식 Python·JavaScript·OWASP 매핑 규칙 파일 1
 
 | 대상 | 격리 검증 | 실제 계정·운영 연결에서 확인할 항목 |
 |---|---|---|
-| Secure MCP Tunnel | `start.sh --test`, 합성 stdio와 인증 HTTP 도구 호출 | 별도 스테이징 프로필의 `doctor`와 터널을 확인한다. 일반 채팅에서 목록 갱신 후 읽기 전용 설정 조회를 호출한다. |
+| Secure MCP Tunnel | `job-serch/start.sh --test`, 합성 stdio와 인증 HTTP 도구 호출 | 별도 스테이징 프로필의 `doctor`와 터널을 확인한다. 일반 채팅에서 목록 갱신 후 읽기 전용 설정 조회를 호출한다. |
 | 일반 ChatGPT 웹과 Work | 합성 MCP 호스트에서 원클릭 발송 1회, 실제 MCP SDK의 읽기 전용 도구 응답 | 계정이 테스트 커넥터에 연결됐는지 확인한다. 원클릭 직전에는 새 Run이 없고 버튼 이후 설정 조회와 입력 점검이 순서대로 발생하는지 본다. Work 후속 호출도 확인한다. |
 | Notion과 기존 Run 재개 | 합성 UUID, 누락·형식·권한 오류, 기존 v11 Run 재개와 CSV 계약 | 테스트용 Notion 데이터 소스와 격리 Run의 지문을 대조한다. 재개 후 기존 판정이 유지되는지 확인한다. |
 | Clerk·운동 앱 | 합성 서명·계정, Chromium 확인 저장, 격리 PostgreSQL에서 A/B 접근 검증 | Clerk 테스트 인스턴스 계정 A/B로 로그인한다. 테스트 DB에서 A가 저장하고 B의 조회·확인 토큰 사용이 차단되는지 확인한다. |
