@@ -98,7 +98,7 @@ class LauncherTest(unittest.TestCase):
         self.env.update(HOME=str(self.home), PATH=str(self.bin)+os.pathsep+os.environ["PATH"],
                         CONTROL_PLANE_API_KEY=TOKEN, TEST_TRACE=str(self.trace),
                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-        for name in ("start.sh", ".gitignore", "job-serch/mcp_server/start_mcp.py"):
+        for name in ("start.sh", "job-serch/start.sh", ".gitignore", "job-serch/mcp_server/start_mcp.py"):
             source = SOURCE/name
             if source.is_file():
                 target = self.repo/name
@@ -143,15 +143,15 @@ else:
         return subprocess.check_output(["git", *args], cwd=root or self.repo, env=self.env,
                                        stderr=subprocess.STDOUT, text=True).strip()
 
-    def stub_venv(self):
-        venv = self.repo/".venv"
+    def stub_venv(self, relative=".venv"):
+        venv = self.repo/relative
         (venv/"bin").mkdir(parents=True, exist_ok=True)
         self.program(venv/"bin/python", FAKE_PYTHON)
         (venv/"pyvenv.cfg").write_text("home = fixture\n")
         (venv/"installed.txt").write_bytes(self.requirements.read_bytes())
 
-    def run_start(self, *args, env=None):
-        return subprocess.run([str(self.repo/"start.sh"), *args], cwd=self.workspace, env=env or self.env,
+    def run_start(self, *args, env=None, entry="start.sh"):
+        return subprocess.run([str(self.repo/entry), *args], cwd=self.workspace, env=env or self.env,
                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=12)
 
     def history(self):
@@ -241,8 +241,12 @@ exec "{real}" "$@"
         self.program(self.home/"fake-python", FAKE_PYTHON.replace("#!/usr/bin/env python3", "#!"+real))
         self.assertNotEqual(self.run_start("--check").returncode, 0)
         self.assertFalse((self.repo/".venv").exists())
-        self.successful(self.run_start("--no-update"))
+        target = self.repo/"job-serch/.venv/bin/python"
+        env = {**self.env, "TEST_TARGET": str(target) + " " + str(self.repo/"job-serch/mcp_server/server.py")}
+        self.successful(self.run_start("--no-update", env=env, entry="job-serch/start.sh"))
         self.assertIn("venv created", self.history())
+        self.assertTrue(target.is_file())
+        self.assertFalse((self.repo/".venv").exists())
 
     def test_missing_key_fails_headless_and_keychain_supply_is_masked(self):
         keyless = self.env.copy()
@@ -369,3 +373,32 @@ exec "{real}" "$@"
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.repo/".venv/installed.txt").exists())
         self.assertNotIn("tunnel", self.history())
+
+
+    def test_module_entry_preserves_legacy_profile_and_root_venv(self):
+        self.successful(self.run_start("--no-update", entry="job-serch/start.sh"))
+        self.assertFalse((self.repo/"job-serch/.venv").exists())
+        self.assertIn("tunnel doctor\ntunnel run", self.history())
+
+    def test_module_venv_is_ignored_and_selected_when_present(self):
+        self.stub_venv("job-serch/.venv")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        target = self.repo/"job-serch/.venv/bin/python"
+        env = {**self.env, "TEST_TARGET": str(target) + " " + str(self.repo/"job-serch/mcp_server/server.py")}
+        for entry in ("start.sh", "job-serch/start.sh"):
+            self.successful(self.run_start("--no-update", env=env, entry=entry))
+        self.assertTrue((self.repo/".venv").exists())
+
+    def test_module_venv_requires_matching_profile(self):
+        self.stub_venv("job-serch/.venv")
+        result = self.run_start("--no-update", entry="job-serch/start.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("프로필 대상", result.stderr)
+        self.assertNotIn("tunnel run", self.history())
+
+    def test_module_venv_symlink_is_rejected(self):
+        (self.repo/"job-serch/.venv").symlink_to(self.repo/".venv", target_is_directory=True)
+        result = self.run_start("--no-update", entry="job-serch/start.sh")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("심볼릭 링크", result.stderr)
+        self.assertNotIn("tunnel run", self.history())
