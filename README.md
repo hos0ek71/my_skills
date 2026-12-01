@@ -105,6 +105,8 @@ cd ~/my_skills/job-serch
 
 기본 데이터 폴더는 `~/.job-search-mcp`, 입력 폴더는 `~/Downloads/job-search-inputs`다. 기존 `JOB_SEARCH_DATA`·`JOB_SEARCH_INBOX` 설정은 그대로 적용된다. 같은 데이터 경로를 쓰는 서버나 하네스, 같은 프로필의 터널 또는 다른 터미널에서 이 스크립트가 이미 실행 중이면 중단한다. 터널은 포그라운드에서 실행한다. 연결을 유지해야 하는 Run의 상태를 확인한 뒤 Ctrl+C를 누르면 이 스크립트로 시작한 터널에 종료 신호가 전달된다.
 
+터널 로그는 `--log.file=`로 파일 경로를 비워 Python 런처의 표준 출력·오류 마스킹 경로로 전달한다. 이전 버전에서 저장소 루트에 `stdout` 파일이 생겼다면 진행 중인 Run을 확인하고 터널을 Ctrl+C로 종료한 뒤 `lsof ~/my_skills/stdout`으로 열린 파일이 없는지 확인한다. 로그에 민감정보가 포함될 수 있으므로 Git에 추가하거나 공유하지 말고, 소유자만 접근 가능한 저장소 외부 폴더로 이동해 보존한다. Git 상태가 깨끗한지 확인하고 최신 main을 fast-forward한 뒤 다시 시작한다. 기존 로그를 자동 삭제하거나 Git 검사에서 제외하지 않는다.
+
 키는 `CONTROL_PLANE_API_KEY`, macOS 키체인, 터미널의 숨김 입력 순으로 읽는다. 매번 입력하는 대신 키체인을 사용하려면 아래 명령을 한 번 실행한다. 끝의 `-w`가 비밀번호 입력을 요청한다. 명령줄에 키를 적을 필요가 없다. [Apple Keychain 안내](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 
 ```bash
