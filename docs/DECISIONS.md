@@ -11,7 +11,6 @@
 | DEC-05 | 적용 · Job Pipeline은 증거 단계와 문서 가드를 사용하고, Job Motivation은 채팅용 두 가지 문안을 제공한다. | 파이프라인은 원본의 사실·구조를 보존한 DOCX를 검증한다. 지원동기 플러그인은 공고별로 근거와 출력 상태를 보여 준다. [Pipeline 계약](../plugins/chatgpt-job-pipeline/README.md) · [Motivation 사용법](../plugins/chatgpt-job-motivation/README.md) · [PR #17](https://github.com/hos0ek71/my_skiils_private/pull/17) |
 | DEC-06 | 적용 · 기본 PR 검사와 공개 전 이력 심화 검사를 분리한다. | Git Index와 작업 트리를 각각 확인하고 전체 이력·라이선스의 공개 판단을 따로 기록한다. 서비스 의존성은 해시 잠금 파일로 설치한다. [PR #18](https://github.com/hos0ek71/my_skiils_private/pull/18) |
 | DEC-07 | 이번 변경 · 루트 `AGENTS.md`와 작업 명세를 두 AI 환경의 진입점으로 사용한다. | 작업 기준 SHA, 승인된 명세와 리뷰 대상 SHA를 맞추면 컨텍스트 차이를 찾을 수 있다. 기존 하위 지침과 모듈 문서는 위임 대상으로 유지한다. [공통 컨텍스트 사용법](../README.md#ai-공통-개발-컨텍스트) · [작업 명세](tasks/shared-agent-context.md) |
-
 | DEC-08 | 제안 · Job Search 런처와 신규 가상환경을 모듈 안에 배치한다. | 루트 진입점 및 기존 가상환경 호환을 유지하고 프로필의 절대경로 전환은 운영자에게 맡긴다. [작업 명세](tasks/job-search-layout.md) |
 
 결정의 이유나 변경 시점을 확인할 수 없는 경우 확인할 자료와 미검증 범위를 적는다. 이미 동작하는 코드를 바꾸는 결정은 해당 작업 명세의 영향 범위와 회귀 테스트에 연결한다.
