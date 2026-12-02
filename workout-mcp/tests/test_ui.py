@@ -452,7 +452,7 @@ def web_account_page(hosted_routine, workout_browser):
     shell = (ROOT / 'frontend/web-auth.js').read_text()
     mock_clerk = '''
         window.switchWorkoutAccount = (id) => {
-          window.Clerk.user = id ? {id} : null;
+          window.Clerk.user = id ? {id, primaryEmailAddress: {emailAddress: id + '@example.test'}} : null;
           window.Clerk.session = id ? {getToken: async () => 'session-' + id} : null;
           window.updateClerkSession?.({session: window.Clerk.session});
         };
@@ -500,6 +500,7 @@ def test_web_account_change_preserves_unsaved_draft(web_account_page, conflict):
     page, service = web_account_page
     page.get_by_role('button', name='등 A · PULL A').click()
     expect(page.locator('#session')).to_be_visible()
+    expect(page.locator('#webUser')).to_have_text('synthetic-a@example.test')
     page.locator('#memo').fill('저장된 메모')
     saved(page)
     before = service.draft(PULL_KEY)
@@ -519,7 +520,7 @@ def test_web_account_change_preserves_unsaved_draft(web_account_page, conflict):
 
     expect(page.locator('#session')).to_be_hidden()
     expect(page.locator('#webAuthStatus')).to_contain_text('기존 계정으로 다시 로그인')
-    expect(page.locator('#webUser')).not_to_contain_text('synthetic-a')
+    expect(page.locator('#webUser')).to_have_text('다른 계정으로 로그인됨')
     assert service.draft(PULL_KEY)['data']['memo'] == ('다른 화면 메모' if conflict else '저장된 메모')
     page.locator('#webSignOut').click()
     page.evaluate("window.switchWorkoutAccount('synthetic-a')")
