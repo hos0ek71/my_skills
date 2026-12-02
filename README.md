@@ -22,3 +22,4 @@
 
 - 개발과 리뷰를 시작할 때 [저장소 지침](AGENTS.md), [요구사항](docs/REQUIREMENTS.md), [시스템 구조](docs/ARCHITECTURE.md), [기술 결정](docs/DECISIONS.md), [리뷰 정책](docs/REVIEW_POLICY.md)을 확인합니다.
 - Codex와 ChatGPT 웹에서 같은 기준 커밋과 작업 명세를 사용합니다. [작업 명세 양식](docs/tasks/TEMPLATE.md) · [웹 리뷰 요청 예시](docs/REVIEW_POLICY.md#chatgpt-웹에서-리뷰-시작) · [보안 검사 가이드](security/REMEDIATION.md)
+- 프로젝트 README를 작성하거나 정리할 때 공통 목차와 작성 기준을 따릅니다. [프로젝트 README 템플릿](docs/README_TEMPLATE.md)
