@@ -29,7 +29,8 @@ class NeonWorkoutService(Service):
         }
 
     def prepare(self, payload):
-        return self.store.prepare(self.normalize(payload))
+        version, _ = self.store.current_routines()
+        return self.store.prepare(self.normalize(payload), version)
 
     def commit(self, token):
         return self.store.commit(token)
