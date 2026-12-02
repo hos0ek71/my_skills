@@ -61,7 +61,7 @@
 | SE-02 | 기본 PR 검사와 전체 이력의 공개 전 심화 검사를 구분한다. 작업 트리와 Git Index의 실제 blob을 독립적으로 검사한다. 심화 검사 결과, 외부 코드 권리와 운영 호환성은 공개 판단에 포함한다. |
 | ST-01 | `job-serch/start.sh`는 유일한 stdio 터널 운영 진입점이다. 가상환경은 `job-serch/.venv`만 사용하며 기존 루트 환경은 사용하거나 자동 삭제하지 않는다. 기본 갱신은 깨끗한 로컬 main에서 fast-forward만 허용한다. `--no-update`, `--check`, `--test`의 동작과 기존 실행 잠금, 키 보호와 마스킹을 유지한다. Job Search와 Workout의 런타임·CI는 각 서비스의 해시 잠금 파일을 사용한다. |
 
-근거는 [기존 Workflows](../.github/workflows), [보안 검사 운영 가이드](../security/REMEDIATION.md), [시작 안내](../README.md#터널-시작과-업데이트)와 [런처 구현](../job-serch/mcp_server/start_mcp.py)에 있다.
+근거는 [기존 Workflows](../.github/workflows), [보안 검사 운영 가이드](../security/REMEDIATION.md), [시작 안내](../job-serch/README.md#터널-시작과-업데이트)와 [런처 구현](../job-serch/mcp_server/start_mcp.py)에 있다.
 
 ## 검증 기준
 

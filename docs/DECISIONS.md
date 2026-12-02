@@ -6,7 +6,7 @@
 |---|---|---|
 | DEC-01 | 적용 · 채용공고 분석은 검증 하네스를 사용한다. | 단계별 검사로 수집·판정 누락과 불완전한 CSV를 구분한다. [하네스 계약](../job-serch/harness/README.md) · [PR #3](https://github.com/hos0ek71/my_skiils_private/pull/3) |
 | DEC-02 | 적용 · v11 평가는 SQLite 임대와 지문으로 중단된 검토를 이어간다. | 저장된 판정, 기준 범위와 원본 Run을 보존한다. 호스트의 별도 승인과 지원이 확인되면 Work 이벤트를 사용한다. [평가 설계](../job-serch/EVALUATION-V11.md) · [PR #14](https://github.com/hos0ek71/my_skiils_private/pull/14) |
-| DEC-03 | 적용 · 단일 런처가 기존 stdio 터널을 관리한다. | 단일 실행, 환경 점검, 안전한 Git 갱신과 키 마스킹을 한 곳에서 처리한다. HTTP/Work 프로필은 서버 문서가 설명한다. [터널 시작 안내](../README.md#터널-시작과-업데이트) · [PR #16](https://github.com/hos0ek71/my_skiils_private/pull/16) |
+| DEC-03 | 적용 · 단일 런처가 기존 stdio 터널을 관리한다. | 단일 실행, 환경 점검, 안전한 Git 갱신과 키 마스킹을 한 곳에서 처리한다. HTTP/Work 프로필은 서버 문서가 설명한다. [터널 시작 안내](../job-serch/README.md#터널-시작과-업데이트) · [PR #16](https://github.com/hos0ek71/my_skiils_private/pull/16) |
 | DEC-04 | 적용 · Workout 브라우저와 MCP는 계정별 PostgreSQL 서비스를 공유한다. | 같은 발급자와 사용자로 같은 owner를 계산한다. 초안 revision과 확인 토큰은 중복 저장 및 버전 충돌을 제어한다. [Workout 설계](../workout-mcp/README.md) · [PR #7](https://github.com/hos0ek71/my_skiils_private/pull/7) |
 | DEC-05 | 적용 · Job Pipeline은 증거 단계와 문서 가드를 사용하고, Job Motivation은 채팅용 두 가지 문안을 제공한다. | 파이프라인은 원본의 사실·구조를 보존한 DOCX를 검증한다. 지원동기 플러그인은 공고별로 근거와 출력 상태를 보여 준다. [Pipeline 계약](../plugins/chatgpt-job-pipeline/README.md) · [Motivation 사용법](../plugins/chatgpt-job-motivation/README.md) · [PR #17](https://github.com/hos0ek71/my_skiils_private/pull/17) |
 | DEC-06 | 적용 · 기본 PR 검사와 공개 전 이력 심화 검사를 분리한다. | Git Index와 작업 트리를 각각 확인하고 전체 이력·라이선스의 공개 판단을 따로 기록한다. 서비스 의존성은 해시 잠금 파일로 설치한다. [PR #18](https://github.com/hos0ek71/my_skiils_private/pull/18) |
