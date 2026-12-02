@@ -1,8 +1,10 @@
 """Browser regression; run with pytest and playwright installed, Chromium available."""
 import os
+import re
+from copy import deepcopy
 from pathlib import Path
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 @pytest.fixture
 def preview(tmp_path):
@@ -43,3 +45,317 @@ def test_mobile_view_and_recovery(preview):
         page.get_by_text('테스트 사본 저장 및 재검증 완료', exact=False).wait_for()
         assert a.input_value()=='52.5'
         browser.close()
+
+
+DAY = '2026-11-30'
+NEXT_DAY = '2026-12-01'
+PULL_KEY = f'v1:PULL A:{DAY}'
+PULL_ORDER = ['풀업', '티바로우', '케이블 로우', '벤트오버 레이즈']
+REPLACED_ORDER = ['풀업', '티바로우', '로우머신', '벤트오버 레이즈']
+
+
+@pytest.fixture
+def routine_editor(preview, monkeypatch):
+    from backend.routines import default_internal
+    from backend.service import goal
+
+    routines = default_internal()
+    routines['PULL A']['exercises'] = routines['PULL A']['exercises'][:4]
+    monkeypatch.setattr(preview, 'routines', lambda: routines)
+    read_plan = preview.routine
+    recent = {'date': '2026-11-22', 'weight': '44', 'reps': [8, 8], 'unit': 'lb', 'bodyweight': False}
+
+    def routine_with_history(routine):
+        plan = read_plan(routine)
+        for exercise in plan['exercises']:
+            if exercise['name'] == '로우머신':
+                exercise.update(history=recent, history_status='verified',
+                                goal=goal(recent, exercise['count'], exercise['low'], exercise['high']))
+        return plan
+
+    monkeypatch.setattr(preview, 'routine', routine_with_history)
+    html = (ROOT / 'frontend/widget.html').read_text().replace(
+        '<script type="module">',
+        '<script>window.fetch=async (_url,options)=>({ok:true,status:200,'
+        'json:async()=>window.testTool(JSON.parse(options.body))});</script><script type="module">',
+    )
+    calls = []
+    faults = {}
+
+    def bridge(_source, request):
+        name = request['name']
+        arguments = request.get('arguments', {})
+        calls.append(deepcopy(request))
+        try:
+            if name in faults:
+                return {'structuredContent': faults.pop(name)(arguments)}
+            if name == 'open_workout':
+                return {'structuredContent': {**preview.open(), 'date': DAY}}
+            method = {'get_routine': 'routine', 'get_draft': 'draft', 'save_draft': 'save_draft',
+                      'prepare_save': 'prepare', 'commit_save': 'commit'}[name]
+            return {'structuredContent': getattr(preview, method)(**arguments)}
+        except Exception as error:
+            return {'isError': True, 'content': [{'text': str(error)}]}
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            executable_path=os.environ.get('CHROMIUM_PATH') or
+            ('/usr/bin/chromium' if Path('/usr/bin/chromium').exists() else None), args=['--no-sandbox'],
+        )
+
+        def new_page(width=393):
+            page = browser.new_page(viewport={'width': width, 'height': 852},
+                                    is_mobile=width == 393, has_touch=width == 393)
+            page.expose_binding('testTool', bridge)
+            return page
+
+        yield preview, routines, new_page, html, calls, faults
+        browser.close()
+
+
+def open_pull(page, html):
+    page.goto('about:blank')
+    page.set_content(html)
+    page.get_by_role('button', name='등 A · PULL A').click()
+    expect(page.locator('#session')).to_be_visible()
+
+
+def card_for(page, name):
+    return page.locator('#exercises .card').filter(has=page.get_by_role('heading', name=name, exact=True))
+
+
+def change_date(page, date):
+    page.locator('#date').fill(date)
+    expect(page.locator('#status')).to_have_text('루틴 조회 완료')
+    expect(page.locator('#date')).to_have_value(date)
+    expect(page.locator('#date')).to_be_enabled()
+
+
+def saved(page):
+    expect(page.locator('#draftStatus')).to_have_text('임시 기록 저장됨')
+
+
+def record_by_name(draft, name):
+    return next(record for record in draft['data']['records'] if record['name'] == name)
+
+
+def replace_cable(routines):
+    routines['PULL A']['exercises'][2] = ['로우머신', 2, 8, 12, 90]
+
+
+def enter_pull_draft(page, html):
+    open_pull(page, html)
+    for i in range(1, 4):
+        page.get_by_label(f'풀업 {i}세트 중량', exact=True).fill('0')
+        page.get_by_label(f'풀업 {i}세트 반복수', exact=True).fill(str(12-i))
+        page.get_by_label(f'티바로우 {i}세트 중량', exact=True).fill('33')
+        page.get_by_label(f'티바로우 {i}세트 반복수', exact=True).fill('9')
+    tbar = card_for(page, '티바로우')
+    tbar.get_by_label('티바로우 중량 단위').select_option('kg')
+    tbar.get_by_role('button', name='＋ 세트 추가').click()
+    page.get_by_label('티바로우 4세트 반복수', exact=True).fill('7')
+    tbar.get_by_role('button', name='3세트 삭제').click()
+    card_for(page, '풀업').get_by_role('checkbox').check()
+    tbar.get_by_role('checkbox').check()
+    page.get_by_label('케이블 로우 1세트 중량', exact=True).fill('17')
+    page.get_by_label('케이블 로우 3세트 중량', exact=True).fill('19')
+    cable = card_for(page, '케이블 로우')
+    cable.get_by_role('button', name='3세트 삭제').click()
+    cable.get_by_role('checkbox').check()
+    page.locator('#memo').fill('합성 초안 메모')
+    saved(page)
+
+
+@pytest.mark.parametrize('width', [393, 1280])
+def test_routine_replacement_syncs_existing_draft(routine_editor, width):
+    service, routines, new_page, html, calls, _ = routine_editor
+    page = new_page(width)
+    enter_pull_draft(page, html)
+    original = service.draft(PULL_KEY)
+
+    replace_cable(routines)
+    open_pull(page, html)
+    expect(page.locator('#exercises h2')).to_have_text(REPLACED_ORDER)
+    expect(page.get_by_label('로우머신 1세트 중량 lb')).to_have_value('44')
+    expect(page.get_by_label('로우머신 1세트 반복수')).to_have_value('9')
+    expect(card_for(page, '로우머신').locator('.set input')).to_have_count(4)
+    expect(card_for(page, '로우머신').get_by_role('checkbox')).not_to_be_checked()
+    expect(page.get_by_label('풀업 1세트 반복수')).to_have_value('11')
+    expect(card_for(page, '풀업').get_by_role('checkbox')).to_be_checked()
+    expect(page.get_by_label('티바로우 1세트 중량 kg')).to_have_value('33')
+    expect(card_for(page, '티바로우').get_by_role('checkbox')).to_be_checked()
+    expect(page.locator('#progress')).to_have_text('2/4 완료')
+    expect(page.locator('#preview')).not_to_contain_text('케이블 로우')
+    expect(page.locator('#memo')).to_have_value('합성 초안 메모')
+    expect(page.locator('#date')).to_have_value(DAY)
+    saved(page)
+    merged = service.draft(PULL_KEY)
+    assert merged['revision'] == original['revision'] + 1
+    for name in PULL_ORDER:
+        assert record_by_name(merged, name) == record_by_name(original, name)
+    assert merged['data']['date'] == DAY and merged['data']['routine'] == 'PULL A'
+    assert {s['id'] for s in record_by_name(merged, '로우머신')['sets']}.isdisjoint(
+        s['id'] for r in original['data']['records'] for s in r['sets'])
+
+    page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true})")
+    page.locator('#copy').click()
+    expect(page.locator('#backup')).to_have_value(re.compile('보존 종목.*케이블 로우.*17.*19.*비활성', re.S))
+    page.locator('#prepare').click()
+    expect(page.locator('#confirmation')).to_be_visible()
+    [prepared] = [call['arguments']['payload'] for call in calls if call['name'] == 'prepare_save']
+    assert [r['name'] for r in prepared['records']] == ['풀업', '티바로우']
+    page.locator('#commit').click()
+    expect(page.get_by_role('heading', name='저장 완료')).to_be_visible()
+    from backend.workbook import Workbook
+    assert {r['name'] for r in Workbook(service.repo.read()[0]).entries() if r['date'] == DAY} == {'풀업', '티바로우'}
+
+
+def test_routine_draft_recovers_through_reordering_removal_and_date_changes(routine_editor):
+    service, routines, new_page, html, _, _ = routine_editor
+    page = new_page()
+    enter_pull_draft(page, html)
+    original = service.draft(PULL_KEY)
+    exercises = routines['PULL A']['exercises']
+    exercises[1] = ['티바로우', 1, 5, 7, 60]
+    open_pull(page, html)
+    expect(card_for(page, '티바로우')).to_contain_text('목표 1세트 × 5~7회 · 휴식 1분')
+    expect(card_for(page, '티바로우').locator('.set input')).to_have_count(6)
+    assert service.draft(PULL_KEY) == original
+
+    exercises.reverse()
+    open_pull(page, html)
+    expect(page.locator('#exercises h2')).to_have_text(PULL_ORDER[::-1])
+    saved(page)
+    reordered = service.draft(PULL_KEY)
+    assert reordered['revision'] == original['revision'] + 1
+    assert reordered['data']['records'] == original['data']['records'][::-1]
+
+    exercises.append(['로우머신', 2, 8, 12, 90])
+    open_pull(page, html)
+    saved(page)
+    assert page.locator('#exercises h2').all_text_contents() == [*PULL_ORDER[::-1], '로우머신']
+    with_machine = service.draft(PULL_KEY)
+    cable = exercises.pop(1)
+    open_pull(page, html)
+    saved(page)
+    expect(page.locator('#exercises h2')).to_have_text(['벤트오버 레이즈', '티바로우', '풀업', '로우머신'])
+    removed = service.draft(PULL_KEY)
+    change_date(page, NEXT_DAY)
+    assert service.draft(f'v1:PULL A:{NEXT_DAY}')['revision'] == 0
+    expect(page.locator('#memo')).to_have_value('')
+    expect(page.locator('#progress')).to_have_text('0/4 완료')
+    change_date(page, DAY)
+    expect(page.locator('#memo')).to_have_value('합성 초안 메모')
+    page.locator('#back').click()
+    page.get_by_role('button', name=re.compile('LEG')).click()
+    expect(page.locator('#exercises h2')).to_have_text(['스쿼트'])
+    expect(page.locator('#memo')).to_have_value('')
+    assert service.draft(PULL_KEY) == removed
+
+    exercises.insert(1, cable)
+    open_pull(page, html)
+    saved(page)
+    restored = service.draft(PULL_KEY)
+    assert restored['data'] == with_machine['data']
+    expect(card_for(page, '케이블 로우').get_by_role('checkbox')).to_be_checked()
+    expect(page.get_by_label('케이블 로우 1세트 중량')).to_have_value('17')
+    open_pull(page, html)
+    expect(page.locator('#draftStatus')).to_have_text('기존 임시 기록 복원됨')
+    assert service.draft(PULL_KEY) == restored
+
+
+@pytest.mark.parametrize('persist_first', [False, True])
+def test_routine_draft_retries_same_snapshot_after_save_error(routine_editor, persist_first):
+    service, routines, new_page, html, calls, faults = routine_editor
+    page = new_page()
+    enter_pull_draft(page, html)
+    original = service.draft(PULL_KEY)
+    replace_cable(routines)
+
+    def fail_write(args):
+        if persist_first:
+            service.save_draft(**args)
+        raise RuntimeError('합성 저장 오류')
+
+    faults['save_draft'] = fail_write
+    open_pull(page, html)
+    expect(page.locator('#draftStatus')).to_contain_text('합성 저장 오류')
+    expect(page.locator('#memo')).to_have_value('합성 초안 메모')
+    page.locator('#retryDraft').click()
+    saved(page)
+    writes = [call['arguments'] for call in calls if call['name'] == 'save_draft']
+    assert writes[-2] == writes[-1]
+    assert service.draft(PULL_KEY)['revision'] == original['revision'] + 1
+
+
+def test_routine_draft_conflict_keeps_local_inputs_for_backup(routine_editor):
+    service, routines, new_page, html, _, faults = routine_editor
+    other = new_page()
+    enter_pull_draft(other, html)
+    page = new_page()
+    replace_cable(routines)
+    original = service.draft(PULL_KEY)
+
+    def concurrent_write(args):
+        service.save_draft(PULL_KEY, args['revision'], {**original['data'], 'memo': '다른 화면 메모'})
+        return service.save_draft(**args)
+
+    faults['save_draft'] = concurrent_write
+    open_pull(page, html)
+    expect(page.locator('#draftStatus')).to_contain_text('덮어쓰기 차단')
+    expect(page.locator('#draftStatus')).to_contain_text('복사')
+    expect(page.locator('#memo')).to_have_value('합성 초안 메모')
+    expect(page.locator('#exercises h2')).to_have_text(REPLACED_ORDER)
+    assert service.draft(PULL_KEY)['data']['memo'] == '다른 화면 메모'
+
+
+def test_routine_change_while_editor_open_requires_new_preview(routine_editor):
+    service, routines, new_page, html, calls, faults = routine_editor
+    page = new_page()
+    enter_pull_draft(page, html)
+    card_for(page, '케이블 로우').get_by_role('checkbox').uncheck()
+    page.locator('#prepare').click()
+    expect(page.locator('#confirmation')).to_be_visible()
+
+    replace_cable(routines)
+
+    def stale_commit(_args):
+        raise RuntimeError('저장 확인 요청을 찾을 수 없습니다.')
+
+    faults['commit_save'] = stale_commit
+    page.locator('#commit').click()
+    expect(page.locator('#confirmation')).to_be_hidden()
+    page.get_by_role('button', name='미리보기 다시 만들기').click()
+    expect(page.locator('#exercises h2')).to_have_text(REPLACED_ORDER)
+    expect(page.locator('#confirmation')).to_be_hidden()
+    assert sum(call['name'] == 'prepare_save' for call in calls) == 1
+    page.locator('#prepare').click()
+    expect(page.locator('#confirmation')).to_be_visible()
+    assert sum(call['name'] == 'prepare_save' for call in calls) == 2
+    page.locator('#memo').fill('변경된 메모')
+    expect(page.locator('#confirmation')).to_be_hidden()
+
+    def lose_confirmation_response(args):
+        service.commit(**args)
+        raise RuntimeError('합성 확정 응답 유실')
+
+    page.locator('#prepare').click()
+    expect(page.locator('#confirmation')).to_be_visible()
+    faults['commit_save'] = lose_confirmation_response
+    page.locator('#commit').click()
+    page.get_by_role('button', name='저장 다시 시도').click()
+    expect(page.get_by_role('heading', name='저장 완료')).to_be_visible()
+    commits = [call['arguments'] for call in calls if call['name'] == 'commit_save']
+    assert commits[-2] == commits[-1] and commits[0] != commits[-1]
+
+
+def test_routine_draft_with_different_date_is_not_merged(routine_editor):
+    service, _, new_page, html, _, _ = routine_editor
+    original = {'routine': 'PULL A', 'date': NEXT_DAY, 'memo': '다른 날짜 메모', 'records': []}
+    service.save_draft(PULL_KEY, 0, original)
+    page = new_page()
+    page.set_content(html)
+    page.get_by_role('button', name='등 A · PULL A').click()
+    expect(page.locator('#status')).to_contain_text('날짜')
+    expect(page.locator('#session')).to_be_hidden()
+    assert service.draft(PULL_KEY)['data'] == original

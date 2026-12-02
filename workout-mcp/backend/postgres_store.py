@@ -9,7 +9,10 @@ import psycopg
 from mcp.server.auth.middleware.auth_context import get_access_token
 from psycopg.types.json import Jsonb
 
+from . import routines as routine_rules
 from .workbook import Blocked
+
+STALE_ROUTINE = '루틴이 바뀌었습니다. 저장 미리보기를 다시 열어 주세요.'
 
 
 def owner_for(issuer, subject):
@@ -124,11 +127,15 @@ class PostgresWorkoutStore:
             raise Blocked('확정 기록 DB 조회 실패. 다시 시도하세요.') from None
         return {name: {**record, 'date': day.isoformat()} for name, day, record in rows}
 
-    def prepare(self, payload):
+    def prepare(self, payload, routine_version):
         owner = owner_key()
         token = uuid4().hex
         try:
             with self.connect() as connection:
+                self._lock_workout(connection, owner)
+                current, _ = self._current_routines(connection, owner)
+                if current != routine_version:
+                    raise Blocked(STALE_ROUTINE)
                 if not self._new_records(connection, owner, payload):
                     return {'state': 'duplicate', 'preview': payload, 'message': '이미 저장된 운동 기록입니다.'}
                 connection.execute(
@@ -143,8 +150,7 @@ class PostgresWorkoutStore:
         owner = owner_key()
         try:
             with self.connect() as connection:
-                # Serialize commits for this owner, including commits from another app instance.
-                connection.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (owner,))
+                self._lock_workout(connection, owner)
                 confirmation = connection.execute(
                     'SELECT payload, result, created_at >= CURRENT_TIMESTAMP - INTERVAL \'15 minutes\' '
                     'FROM workout_private_confirmations WHERE owner=%s AND token=%s',
@@ -158,6 +164,10 @@ class PostgresWorkoutStore:
                 if not valid:
                     raise Blocked('확인 시간이 지났습니다. 저장 미리보기를 다시 열어 주세요.')
 
+                _, current = self._current_routines(connection, owner)
+                order = self._exercise_orders(current).get(payload['routine'])
+                if order is None or any(record['name'] not in order for record in payload['records']):
+                    raise Blocked(STALE_ROUTINE)
                 records = self._new_records(connection, owner, payload)
                 for record in records:
                     connection.execute(
@@ -195,6 +205,25 @@ class PostgresWorkoutStore:
 
     # Routine versions -------------------------------------------------------------------------
 
+    @staticmethod
+    def _lock_workout(connection, owner):
+        # Keep preview issuance, commit and routine application ordered across app instances.
+        connection.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (owner,))
+
+    @staticmethod
+    def _current_routines(connection, owner):
+        row = connection.execute(
+            'SELECT version, routines FROM workout_private_routines WHERE owner=%s ORDER BY version DESC LIMIT 1',
+            (owner,),
+        ).fetchone()
+        return row or (0, None)
+
+    @staticmethod
+    def _exercise_orders(routines):
+        if routines is None:
+            routines = routine_rules.to_public(routine_rules.default_internal())
+        return {routine['id']: [exercise['name'] for exercise in routine['exercises']] for routine in routines}
+
     def _query(self, sql, params, message):
         try:
             with self.connect() as connection:
@@ -203,11 +232,12 @@ class PostgresWorkoutStore:
             raise Blocked(message) from None
 
     def current_routines(self):
-        rows = self._query(
-            'SELECT version, routines FROM workout_private_routines WHERE owner=%s ORDER BY version DESC LIMIT 1',
-            (owner_key(),), '루틴 DB 조회 실패. 다시 시도하세요.',
-        )
-        return (rows[0][0], rows[0][1]) if rows else (0, None)
+        owner = owner_key()
+        try:
+            with self.connect() as connection:
+                return self._current_routines(connection, owner)
+        except psycopg.Error:
+            raise Blocked('루틴 DB 조회 실패. 다시 시도하세요.') from None
 
     def routine_version(self, version):
         rows = self._query(
@@ -257,7 +287,7 @@ class PostgresWorkoutStore:
         owner = owner_key()
         try:
             with self.connect() as connection:
-                connection.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))', ('routines:' + owner,))
+                self._lock_workout(connection, owner)
                 row = connection.execute(
                     'SELECT base_version, routines, note, summary, applied_version, '
                     'created_at >= CURRENT_TIMESTAMP - INTERVAL \'15 minutes\' '
@@ -272,11 +302,12 @@ class PostgresWorkoutStore:
                             'lines': summary['lines'], 'message': '이미 적용된 변경입니다.'}
                 if not fresh:
                     raise Blocked('루틴 변경 제안이 만료되었습니다(15분). 미리보기를 다시 만들어 주세요.')
-                current = connection.execute(
-                    'SELECT COALESCE(MAX(version), 0) FROM workout_private_routines WHERE owner=%s', (owner,),
-                ).fetchone()[0]
+                current, previous = self._current_routines(connection, owner)
                 if current != base_version:
                     raise Blocked('미리보기 이후 루틴이 바뀌었습니다. 지금 루틴으로 미리보기를 다시 만들어 주세요.')
+                new_orders = self._exercise_orders(routines)
+                changed = [routine for routine, order in self._exercise_orders(previous).items()
+                           if new_orders.get(routine) != order]
                 version = current + 1
                 connection.execute(
                     'INSERT INTO workout_private_routines (owner, version, routines, note) VALUES (%s,%s,%s,%s)',
@@ -286,6 +317,12 @@ class PostgresWorkoutStore:
                     'UPDATE workout_private_routine_proposals SET applied_version=%s WHERE owner=%s AND token=%s',
                     (version, owner, token),
                 )
+                if changed:
+                    connection.execute(
+                        "DELETE FROM workout_private_confirmations "
+                        "WHERE owner=%s AND result IS NULL AND payload->>'routine'=ANY(%s)",
+                        (owner, changed),
+                    )
         except psycopg.Error:
             raise Blocked('루틴 변경 적용 실패. 같은 제안으로 다시 시도하세요.') from None
         return {'state': 'applied', 'version': version, 'previous_version': base_version, 'lines': summary['lines'],
