@@ -2,6 +2,7 @@
 window.workoutWeb = (() => {
   let resolveReady;
   let mounted = null;
+  let displayedUserId;
   const ready = new Promise(resolve => { resolveReady = resolve; });
   const style = document.createElement('style');
   style.textContent = 'body.signed-out #mode,body.signed-out #selector,body.signed-out #session,body.signed-out #progressView,body.signed-out #status{display:none}'
@@ -21,6 +22,15 @@ window.workoutWeb = (() => {
   }
   function signedIn() {
     shell();
+    const userId = window.Clerk.user?.id;
+    if (!userId) return showSignIn('기록을 보려면 로그인하세요.');
+    if (displayedUserId && displayedUserId !== userId) {
+      // A different account must start without the previous account's rendered records or draft state.
+      document.body.classList.add('signed-out');
+      location.reload();
+      return;
+    }
+    displayedUserId = userId;
     if (mounted) { window.Clerk.unmountSignIn(mounted); mounted = null; }
     document.body.classList.remove('signed-out');
     byId('webUser').textContent = window.Clerk.user?.primaryEmailAddress?.emailAddress || '로그인됨';
@@ -47,13 +57,19 @@ window.workoutWeb = (() => {
     }
     if (window.Clerk.isSignedIn) signedIn();
     else showSignIn('기록을 보려면 로그인하세요.');
-    window.Clerk.addListener(({ session }) => { if (session) signedIn(); });
+    window.Clerk.addListener(({ session }) => {
+      if (session) signedIn();
+      else showSignIn('기록을 보려면 로그인하세요.');
+    });
   });
 
   return {
     ready,
     endpoint: '/api/tool',
-    token: async () => (window.Clerk?.session ? window.Clerk.session.getToken() : null),
+    token: async () => {
+      const session = window.Clerk?.session;
+      return session && window.Clerk.user?.id === displayedUserId ? session.getToken() : null;
+    },
     unauthorized: () => showSignIn('로그인이 만료되었습니다. 다시 로그인해 주세요.'),
   };
 })();

@@ -445,6 +445,42 @@ def test_progress_navigation_waits_for_draft_conflict_recovery(hosted_routine, w
     assert service.draft(PULL_KEY)['data']['memo'] == '다른 화면'
 
 
+def test_progress_is_hidden_when_web_account_changes(hosted_routine, workout_browser):
+    new_page, html, _, _ = workout_browser
+    page = new_page(hosted_routine)
+    shell = (ROOT / 'frontend/web-auth.js').read_text()
+    mock_clerk = '''
+        window.Clerk = {
+          loaded: true, isSignedIn: true, user: {id: 'synthetic-a'},
+          session: {getToken: async () => 'synthetic-web-session'},
+          load: async () => {}, mountSignIn() {}, unmountSignIn() {},
+          addListener(listener) { window.updateClerkSession = listener; },
+        };
+    '''
+    html = html.replace('<script type="module">', f'<script>{mock_clerk}{shell}</script><script type="module">')
+    page.route('https://workout.test/app', lambda route: route.fulfill(content_type='text/html', body=html))
+    page.goto('https://workout.test/app')
+    page.locator('#openProgress').click()
+    expect(page.locator('#progressList').get_by_role('button', name=re.compile(r'티바로우'))).to_be_visible()
+
+    page.evaluate('''() => {
+        window.Clerk.user = null;
+        window.Clerk.session = null;
+        window.updateClerkSession({session: null});
+    }''')
+    expect(page.locator('#progressView')).to_be_hidden()
+    expect(page.locator('#webSignIn')).to_be_attached()
+    with page.expect_navigation(wait_until='load'):
+        page.evaluate('''() => {
+            window.Clerk.user = {id: 'synthetic-b'};
+            window.Clerk.session = {getToken: async () => 'synthetic-other-session'};
+            window.updateClerkSession({session: window.Clerk.session});
+        }''')
+    expect(page.locator('#selector')).to_be_visible()
+    expect(page.locator('#progressView')).to_be_hidden()
+    expect(page.locator('#progressList')).to_be_empty()
+
+
 def test_routine_change_while_editor_open_requires_new_preview(routine_editor):
     service, routines, new_page, html, calls, faults = routine_editor
     page = new_page()
