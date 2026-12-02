@@ -198,6 +198,8 @@ def test_routine_replacement_syncs_existing_draft(routine_editor, width):
     service, routines, new_page, html, calls, _ = routine_editor
     page = new_page(width)
     enter_pull_draft(page, html)
+    edit_inactive_tbar_set(page, '57', '13')
+    saved(page)
     original = service.draft(PULL_KEY)
 
     replace_cable(routines)
@@ -213,6 +215,7 @@ def test_routine_replacement_syncs_existing_draft(routine_editor, width):
     expect(card_for(page, '티바로우').get_by_role('checkbox')).to_be_checked()
     expect(page.locator('#progress')).to_have_text('2/4 완료')
     expect(page.locator('#preview')).not_to_contain_text('케이블 로우')
+    expect(page.locator('#preview')).not_to_contain_text('57 kg × 13')
     expect(page.locator('#memo')).to_have_value('합성 초안 메모')
     expect(page.locator('#date')).to_have_value(DAY)
     saved(page)
@@ -229,12 +232,18 @@ def test_routine_replacement_syncs_existing_draft(routine_editor, width):
     expect(page.locator('#backup')).to_have_value(re.compile('보존 종목.*케이블 로우.*17.*19.*비활성', re.S))
     page.locator('#prepare').click()
     expect(page.locator('#confirmation')).to_be_visible()
+    expect(page.locator('#confirmedSummary')).not_to_contain_text('57')
     [prepared] = [call['arguments']['payload'] for call in calls if call['name'] == 'prepare_save']
     assert [r['name'] for r in prepared['records']] == ['풀업', '티바로우']
+    assert [(row['weight'], row['reps']) for row in prepared['records'][1]['sets']] == [
+        ('33', '9'), ('33', '9'), ('33', '7'),
+    ]
     page.locator('#commit').click()
     expect(page.get_by_role('heading', name='저장 완료')).to_be_visible()
     from backend.workbook import Workbook
-    assert {r['name'] for r in Workbook(service.repo.read()[0]).entries() if r['date'] == DAY} == {'풀업', '티바로우'}
+    confirmed = {r['name']: r for r in Workbook(service.repo.read()[0]).entries() if r['date'] == DAY}
+    assert set(confirmed) == {'풀업', '티바로우'}
+    assert confirmed['티바로우']['reps'] == [9, 9, 7]
 
 
 def test_routine_draft_recovers_through_reordering_removal_and_date_changes(routine_editor):
@@ -315,7 +324,16 @@ def test_routine_draft_retries_same_snapshot_after_save_error(routine_editor, pe
     assert service.draft(PULL_KEY)['revision'] == original['revision'] + 1
 
 
-def test_routine_draft_conflict_keeps_local_inputs_for_backup(routine_editor):
+def edit_inactive_tbar_set(page, weight, reps):
+    tbar = card_for(page, '티바로우')
+    tbar.get_by_role('button', name='＋ 세트 추가').click()
+    page.get_by_label('티바로우 3세트 중량 kg', exact=True).fill(weight)
+    page.get_by_label('티바로우 3세트 반복수', exact=True).fill(reps)
+    tbar.get_by_role('button', name='3세트 삭제').click()
+
+
+@pytest.mark.parametrize('clipboard_fails', [False, True], ids=['clipboard', 'fallback'])
+def test_routine_draft_conflict_keeps_local_inputs_for_backup(routine_editor, clipboard_fails):
     service, routines, new_page, html, _, faults = routine_editor
     other = new_page()
     enter_pull_draft(other, html)
@@ -333,7 +351,36 @@ def test_routine_draft_conflict_keeps_local_inputs_for_backup(routine_editor):
     expect(page.locator('#draftStatus')).to_contain_text('복사')
     expect(page.locator('#memo')).to_have_value('합성 초안 메모')
     expect(page.locator('#exercises h2')).to_have_text(REPLACED_ORDER)
-    assert service.draft(PULL_KEY)['data']['memo'] == '다른 화면 메모'
+    edit_inactive_tbar_set(page, '61', '13')
+    expect(page.locator('#draftStatus')).to_contain_text('덮어쓰기 차단')
+
+    page.evaluate('''reject => {
+      Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+        writeText: async (text) => {
+          if (reject) throw new Error('합성 클립보드 쓰기 실패');
+          window.copiedDraft = text;
+        },
+      }});
+    }''', clipboard_fails)
+    page.locator('#copy').click()
+    if clipboard_fails:
+        expect(page.locator('#status')).to_contain_text('직접 복사')
+        expect(page.locator('#backup')).to_be_visible()
+        copied = page.locator('#backup').input_value()
+        assert page.locator('#backup').evaluate('area => area.value.slice(area.selectionStart, area.selectionEnd)') == copied
+    else:
+        expect(page.locator('#status')).to_have_text('임시 기록 복사됨')
+        expect(page.locator('#backup')).to_be_hidden()
+        copied = page.evaluate('window.copiedDraft')
+
+    [tbar] = [line for line in copied.splitlines() if line.startswith('티바로우:')]
+    assert tbar == '티바로우: 33 kg × 9 / 33 kg × 9 / 61 kg × 13 (비활성) / 33 kg × 7'
+    assert '메모: 합성 초안 메모' in copied
+    expect(page.locator('#preview')).not_to_contain_text('61 kg × 13')
+    current = service.draft(PULL_KEY)
+    assert current['revision'] == original['revision'] + 1
+    assert current['data']['memo'] == '다른 화면 메모'
+    assert record_by_name(current, '티바로우') == record_by_name(original, '티바로우')
 
 
 def test_routine_change_while_editor_open_requires_new_preview(routine_editor):

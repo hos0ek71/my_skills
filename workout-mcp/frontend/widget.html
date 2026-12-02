@@ -197,8 +197,10 @@ function draftSetText(set,backup) {
   return `${weighted}${set.unit?' '+set.unit:''} × ${String(set.reps??'')||'—'}${disabled}`;
 }
 function textSummary(all=false) {
-  const lines=activeRecords().filter(record=>all||record.done).map(record=>
-    `${record.name}${all&&!record.done?' (미완료)':''}: ${record.sets.filter(set=>set.active).map(set=>draftSetText(set,false)).join(' / ')}`);
+  const lines=activeRecords().filter(record=>all||record.done).map(record=>{
+    const sets=record.sets.filter(set=>all||set.active).map(set=>draftSetText(set,all));
+    return `${record.name}${all&&!record.done?' (미완료)':''}: ${sets.join(' / ')}`;
+  });
   const retained=all?retainedRecords():[];
   if (retained.length) {
     lines.push('', '보존 종목 (현재 루틴의 저장 대상 제외)', ...retained.map(record=>
