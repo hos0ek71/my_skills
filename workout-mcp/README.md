@@ -10,6 +10,7 @@ ChatGPT와 웹에서 루틴별 운동 기록을 입력하고 이전 기록을 �
 | --- | --- |
 | ChatGPT 위젯 | `@운동 기록 앱`으로 열고 계정별 루틴을 고른다. |
 | 최근 기록과 다음 목표 | 종목별 마지막 기록을 보여 주고 같은 중량에서 반복수 1~2회 증가를 제안한다. 세트마다 다른 중량(예: 35/30/30)도 저장하고 목표에 반영한다. |
+| 점진적 과부하 분석 | 확정 기록을 바탕으로 종목 카드에 상태와 추이를 보여 준다. 진행 상황 화면에서는 전체 종목을 보고 날짜별 상세 그래프를 열 수 있다. |
 | 초안 자동 저장 | 입력을 멈추면 0.45초 뒤 저장하고 다시 열면 복원한다. 초안 revision을 비교해 다른 화면에서 먼저 고친 초안을 보호한다. |
 | 확정 저장 | 완료 체크한 종목만 검증·미리보기 → 확인(15분 안)으로 저장한다. 동일 요청의 재시도는 저장 결과를 재사용한다. 저장 완료, 이미 저장됨, 실패(원인 종목과 재시도) 결과 카드를 보여 준다. |
 | 웹앱 `/app` | 브라우저에서 Clerk로 로그인해 ChatGPT와 같은 화면과 기록을 사용한다. 홈 화면에 추가할 수 있다. |
@@ -30,9 +31,9 @@ flowchart LR
     end
     CLERK["Clerk<br/>OAuth 토큰 · 세션 토큰 발급"]
     subgraph Vercel["Vercel · FastAPI app.py"]
-        MCP["/mcp<br/>MCP 도구 9개 · 위젯 리소스"]
-        API["/app · /api/tool<br/>같은 위젯 · 도구 6개"]
-        SVC["NeonWorkoutService<br/>검증 · 목표 계산 · 루틴 버전"]
+        MCP["/mcp<br/>MCP 도구 10개 · 위젯 리소스"]
+        API["/app · /api/tool<br/>같은 위젯 · 도구 7개"]
+        SVC["NeonWorkoutService<br/>검증 · 목표 계산 · 진행 분석 · 루틴 버전"]
     end
     DB[("Neon PostgreSQL<br/>초안 · 확정 기록 · 저장 확인<br/>루틴 버전 · 루틴 제안")]
     GPT -. "로그인 1회" .-> CLERK
@@ -54,6 +55,7 @@ ChatGPT는 앱을 연결할 때 로그인한 뒤 요청마다 OAuth 토큰을 �
 | `get_routine` | 위젯 | 루틴 구성, 종목별 최근 기록과 목표 |
 | `get_draft` / `save_draft` | 위젯 | 초안 조회 / revision 비교 저장 |
 | `prepare_save` / `commit_save` | 위젯 | 저장 검증·미리보기 / 확정 저장 |
+| `get_progress` | 모델·위젯 | 읽기 전용 진행 조회. 전체 종목 또는 `exercise`로 지정한 한 종목의 날짜별 기록 |
 | `list_routines` | 모델 | 루틴 전체, 기록된 종목 이름, 버전 목록 |
 | `propose_routine_change` | 모델 | 루틴 변경 미리보기(저장 안 함) |
 | `apply_routine_change` | 모델 | 확인된 변경 적용 |
@@ -65,7 +67,7 @@ ChatGPT는 앱을 연결할 때 로그인한 뒤 요청마다 OAuth 토큰을 �
 | `GET /` | `/app`으로 이동 |
 | `GET /app` | 웹앱 페이지(위젯 + 로그인 셸) |
 | `GET /manifest.webmanifest`, `/icon-512.png`, `/apple-touch-icon.png` | 홈 화면 추가용 |
-| `POST /api/tool` | 위젯 도구 6개 실행. `{"name", "arguments"}` → `{"structuredContent"}` |
+| `POST /api/tool` | 위젯 도구 7개 실행. `{"name", "arguments"}` → `{"structuredContent"}` |
 | `GET /.well-known/oauth-protected-resource/mcp` | OAuth 보호 자원 메타데이터 |
 
 ## 저장소 구성
@@ -79,6 +81,7 @@ workout-mcp/
 │   ├── web.py
 │   ├── neon_service.py
 │   ├── postgres_store.py
+│   ├── progress.py
 │   ├── service.py
 │   └── routines.py
 ├── frontend/
@@ -96,13 +99,14 @@ workout-mcp/
 | 경로 | 역할 |
 | --- | --- |
 | `app.py` | FastAPI 진입점. `/mcp`(Streamable HTTP, stateless, JSON 응답), OAuth 보호 자원 메타데이터, 웹 라우트 |
-| `backend/mcp_server.py` | MCP 도구 9개, 위젯 리소스 `ui://workout/v1.html`(`text/html;profile=mcp-app`), 서버 지침 |
+| `backend/mcp_server.py` | MCP 도구 10개, 위젯 리소스 `ui://workout/v1.html`(`text/html;profile=mcp-app`), 서버 지침 |
 | `backend/web.py` | `/app` 페이지, manifest·아이콘, `/api/tool`, Clerk 세션 토큰 검증 |
 | `backend/oauth.py` | ChatGPT OAuth 액세스 토큰 검증 |
 | `backend/neon_service.py` | 계정별 서비스: 루틴 버전, 최근 기록, 목표, 저장 |
 | `backend/service.py` | 입력 정규화·검증, 목표 계산, 초안 revision (레거시 엑셀 모드와 공용) |
 | `backend/postgres_store.py` | 계정별 SQL, `owner_for(issuer, subject)` |
 | `backend/routines.py` | 루틴 형식 변환, 검증, 변경 요약과 기록 연결 경고 |
+| `backend/progress.py` | 확정 기록의 점진적 과부하 상태, 추이, 상세 기록을 계산 |
 | `frontend/widget.html` | 위젯 화면(HTML/CSS/JS). ChatGPT와 웹앱 공용 |
 | `frontend/web-auth.js` | 웹앱 로그인 셸(clerk-js@6.48.1, @clerk/ui@1.46.0) |
 | `config/routines.json` | 기본 루틴(버전 0) |
@@ -192,6 +196,14 @@ MCP 도구를 추가·변경했으면 ChatGPT 설정 → 플러그인 → 운동
 3. 루틴을 바꿀 때는 ChatGPT에서 `@운동 기록 앱 PUSH A에서 체스트프레스 빼고 딥스 3세트 넣어줘`처럼 요청하고 변경 미리보기를 확인한다.
 
 Clerk의 Invite-only 설정에서 다른 사용자를 추가할 때는 대시보드의 **Users → Invitations**를 사용한다.
+
+### 진행 상황 (점진적 과부하)
+
+루틴 선택 화면에서 **진행 상황 보기**를 누른 뒤 종목을 선택하면 날짜별 그래프를 볼 수 있다. ChatGPT에서 `@운동 기록 앱 티바로우 진행 상황 알려줘`라고 요청할 수도 있다.
+
+같은 중량 구성에서 목표 세트의 총 반복수를 비교한다. 직전 중량에서 모든 목표 세트가 반복 범위 상단에 도달하고 새 중량에서 모두 하단 이상을 수행하면 **증량 달성**으로 표시한다. 세트별 중량이 다르면 순서가 같은 구성끼리 비교하고, lb는 kg으로 환산한다. 마지막 기록이 28일보다 오래됐거나 목표 세트 수가 부족하면 해당 상태를 표시한다.
+
+상태와 추세는 앱의 기본 기준으로 확정 기록을 해석한 결과다. 상세 화면의 볼륨, 같은 중량에서의 최고 반복 기록, 추정 1RM(10회 이하 세트)은 보조 지표다.
 
 ### 기록 저장
 
@@ -300,7 +312,7 @@ DATABASE_URL=... python -m scripts.import_drive apply /tmp/workout-plan.json --o
 
 | 상태 | 내용 |
 | --- | --- |
-| 구현 완료 | ChatGPT와 브라우저의 공용 화면, 계정별 초안·기록·루틴, 확인 후 저장, 루틴 변경 대화, Drive 이관 도구. 저장소 보안 워크플로우에 Chromium UI 테스트를 포함한 Workout 회귀와 정기 실행 일정이 정의되어 있다. [보안 워크플로우](../.github/workflows/security.yml) |
+| 구현 완료 | ChatGPT와 브라우저의 공용 화면, 계정별 초안·기록·루틴, 확인 후 저장, 종목별 점진적 과부하 분석, 루틴 변경 대화, Drive 이관 도구. 저장소 보안 워크플로우에 Chromium UI 테스트를 포함한 Workout 회귀와 정기 실행 일정이 정의되어 있다. [보안 워크플로우](../.github/workflows/security.yml) |
 | 승인된 계획 | 기준 커밋에서 별도 승인된 후속 기능 계획을 확인하지 못했다. |
 | 미확정 제안 | 웹 루틴 편집, 기존 기록 수정, 말로 기록하기, 로그인 화면 한국어화와 Clerk 앱 이름 정리, 운영 인스턴스·도메인·플랜 검토, 앱 내 계정 삭제, Git 연동 자동 배포와 운영 프로젝트 이름 정리. 기존 UI 정기 실행 제안은 현재 워크플로우에 일정이 정의되어 있으며 기준 시점의 예약 실행 결과는 확인되지 않았다. |
 

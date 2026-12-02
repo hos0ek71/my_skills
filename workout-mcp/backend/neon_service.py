@@ -1,7 +1,8 @@
 """Workout tools backed exclusively by the hosted app's PostgreSQL (Neon) database."""
 
+from . import progress as progress_rules
 from . import routines as routine_rules
-from .service import Service, goal, today
+from .service import Blocked, Service, goal, today
 
 
 class NeonWorkoutService(Service):
@@ -14,17 +15,20 @@ class NeonWorkoutService(Service):
 
     def routine(self, routine):
         config = self.routine_config(routine)
-        history = self.store.latest([name for name, *_ in config['exercises']])
+        history = self.store.history([name for name, *_ in config['exercises']])
+        day = today()
         exercises = []
         for name, count, low, high, rest in config['exercises']:
-            last = history.get(name)
+            records = history.get(name, [])
+            last = {**records[-1]['record'], 'date': records[-1]['date']} if records else None
             exercises.append({
                 'name': name, 'count': count, 'low': low, 'high': high, 'rest': rest,
                 'history': last, 'history_status': 'verified' if last else 'no_history',
                 'goal': goal(last, count, low, high),
+                'progress': progress_rules.analyze(name, records, count, low, high, day),
             })
         return {
-            'routine': routine, 'label': config['label'], 'date': today(), 'source_verified': True,
+            'routine': routine, 'label': config['label'], 'date': day, 'source_verified': True,
             'note': config.get('note', ''), 'exercises': exercises,
         }
 
@@ -71,3 +75,25 @@ class NeonWorkoutService(Service):
 
     def apply_routines(self, token):
         return self.store.apply_routines(token)
+
+    def progress(self, exercise=None):
+        routines = self.routines()
+        targets = {}
+        for config in routines.values():
+            for name, count, low, high, _ in config['exercises']:
+                targets.setdefault(name, (count, low, high))
+        day = today()
+        if exercise is not None:
+            if exercise not in targets:
+                raise Blocked(f'현재 루틴에 없는 종목입니다: {exercise}')
+            records = self.store.history([exercise]).get(exercise, [])
+            return {'date': day, 'exercise': progress_rules.analyze(exercise, records, *targets[exercise], day, detail=True)}
+        history = self.store.history(list(targets))
+        return {
+            'date': day,
+            'basis': '같은 중량에서 목표 세트 총 반복수',
+            'groups': [{'routine': rid, 'label': config['label'], 'exercises': [n for n, *_ in config['exercises']]}
+                       for rid, config in routines.items() if config['exercises']],
+            'exercises': {name: progress_rules.analyze(name, history.get(name, []), *target, day)
+                          for name, target in targets.items()},
+        }

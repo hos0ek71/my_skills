@@ -1,6 +1,9 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>운동 기록</title><style>
 :root{color-scheme:light dark;--bg:#fff;--card:#f6f7f8;--line:#dce0e4;--ink:#182027;--sub:#626a73;--accent:#176c52;--accenttext:#fff;--ok:#176c52;--ok-bg:#eaf6f0;--ok-line:#a7d8c0;--err:#b42318;--err-bg:#fdeceb;--err-line:#f2b1a9} @media(prefers-color-scheme:dark){:root{--bg:#181a1c;--card:#24272a;--line:#42484d;--ink:#f3f5f6;--sub:#b1bac2;--accent:#4caa86;--accenttext:#12251c;--ok:#4caa86;--ok-bg:#15281f;--ok-line:#2f6b51;--err:#f07a6e;--err-bg:#2d1917;--err-line:#7a3a33}} *{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink);margin:0}main{max-width:680px;margin:auto;padding:16px}h1{font-size:23px;margin:0 0 8px}h2{font-size:17px;margin:0}p{margin:4px 0}label,small{color:var(--sub)}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:10px 12px}button:disabled{opacity:.45;cursor:not-allowed}.primary{background:var(--accent);color:var(--accenttext);border:0;font-weight:650}.wide{width:100%}input,textarea,select{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px;font-size:16px}input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}.card{border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.row label{display:flex;align-items:center;gap:6px;white-space:nowrap}.history{background:var(--card);padding:12px;border-radius:10px;margin:10px 0}.set{display:grid;grid-template-columns:46px minmax(0,1fr) minmax(0,1fr) 36px;gap:7px;align-items:center;margin:7px 0}.set button{padding:8px 0}.muted{font-size:13px;color:var(--sub)}.status{font-size:13px;overflow-wrap:anywhere}.bar{background:var(--card);height:7px;border-radius:8px;overflow:hidden;margin:8px 0}.bar>div{background:var(--accent);height:100%;width:0}.warning{color:#b45309}@media(prefers-color-scheme:dark){.warning{color:#f5b75c}}fieldset{border:0;margin:0;padding:0;min-width:0}textarea{min-height:76px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);padding:12px;border-radius:8px} [hidden]{display:none!important}.choices{display:grid;gap:8px;grid-template-columns:1fr 1fr}.choices button{text-align:left;min-height:48px}.actions{display:grid;gap:8px}.unit{font-size:12px;color:var(--sub)}.hint{font-size:13px;color:var(--sub);margin:2px 0 0}.result{border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:12px;background:var(--card)}.result.ok{border-color:var(--ok-line);background:var(--ok-bg)}.result.error{border-color:var(--err-line);background:var(--err-bg)}.result-head{display:flex;gap:10px;align-items:flex-start}.result-icon{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;background:var(--sub)}.result.ok .result-icon{background:var(--ok)}.result.error .result-icon{background:var(--err)}.result h3{font-size:16px;margin:2px 0}#resultDetail{white-space:pre-line;margin:2px 0}.result ul{margin:10px 0 2px;padding-left:20px}.result li{margin:3px 0}.result .actions{margin-top:12px}.card.invalid{border-color:var(--err);box-shadow:0 0 0 2px var(--err-line)}#confirmedSummary{white-space:pre-line;background:var(--card);padding:12px;border-radius:8px}
-</style></head><body><main><h1>운동 기록</h1><p id="mode" class="muted">앱 연결 중</p><p id="status" role="status" class="status"></p><section id="selector"><h2>오늘은 어떤 운동을 할까?</h2><div class="choices" id="choices"></div></section><section id="session" hidden><div class="row"><h2 id="routineTitle"></h2><button id="back">루틴 선택</button></div><label for="date">운동 날짜</label><input type="date" id="date"><p class="muted" id="note"></p><p class="muted" id="focus"></p><div class="row"><b>운동 진행률</b><span id="progress"></span></div><div class="bar"><div id="bar"></div></div><p id="sourceStatus" class="muted"></p><fieldset id="editor"><p id="retainedRecords" class="muted" role="status" hidden></p><div id="exercises"></div><div class="card" id="memoCard"><label for="memo">운동 메모</label><textarea id="memo" placeholder="자극, 자세, 다음 목표"></textarea></div></fieldset><div class="card"><h2>저장 미리보기</h2><pre id="preview"></pre><p class="muted">완료 체크한 종목의 활성 세트만 최종 저장합니다.</p><p id="draftStatus" class="status" role="status"></p><div class="actions"><button id="retryDraft" class="wide" hidden>임시 저장 다시 시도</button><button class="primary wide" id="prepare">저장 검증 및 미리보기</button><p id="saveHint" class="hint" hidden></p><div id="confirmation" hidden><p id="confirmedSummary"></p><button class="primary wide" id="commit">확인 · 원본 저장</button></div><button id="copy" class="wide">임시 기록 복사</button><textarea id="backup" hidden readonly aria-label="복사할 임시 기록"></textarea></div><p id="saveStatus" class="status" role="status"></p><div id="result" class="result" role="status" aria-live="polite" hidden><div class="result-head"><span id="resultIcon" class="result-icon" aria-hidden="true"></span><div><h3 id="resultTitle"></h3><p id="resultDetail" class="muted"></p></div></div><ul id="resultList"></ul><div id="resultActions" class="actions"></div></div></div></section></main>
+.badge{display:inline-block;font-size:12px;font-weight:650;border-radius:999px;padding:3px 9px;border:1px solid var(--line);color:var(--sub);background:var(--card);white-space:nowrap}.badge.ok{color:var(--ok);border-color:var(--ok-line);background:var(--ok-bg)}.badge.bad{color:var(--err);border-color:var(--err-line);background:var(--err-bg)}.badge.warn{color:#b45309;border-color:#f3c98f;background:#fff6e5}.badge.info{color:#1d4ed8;border-color:#b9cbf5;background:#eef3ff}@media(prefers-color-scheme:dark){.badge.warn{color:#f5b75c;border-color:#7a5520;background:#2b2113}.badge.info{color:#9db7ff;border-color:#34477a;background:#182033}}.progress{border-top:1px dashed var(--line);margin:10px 0 8px;padding-top:10px}.prow-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spark{flex:none}.spark polyline{fill:none;stroke:var(--accent);stroke-width:1.6}.spark circle{fill:var(--accent)}.chip{display:inline-block;font-size:12px;border-radius:6px;padding:2px 7px;background:var(--card);margin-top:4px}.prow{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;margin:6px 0}.prow p{margin:2px 0 0}.prow-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}h3.group{font-size:14px;color:var(--sub);margin:18px 0 4px}.chart{display:block;width:100%;height:auto;max-height:230px;margin:8px 0}.chart .grid{stroke:var(--line)}.chart .axis{fill:var(--sub);font-size:10px}.chart .trend{stroke:var(--accent);stroke-width:2}.chart .pt{fill:var(--accent)}.chart .pt.off{fill:var(--bg);stroke:var(--sub)}.chart .boundary{stroke:var(--sub);stroke-dasharray:3 3}.chart .mark{fill:var(--ok);font-size:11px}.stats{display:grid;gap:6px;margin:10px 0}.stats div{display:flex;justify-content:space-between;gap:12px;font-size:14px}.stats span{text-align:right}table.sessions{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}table.sessions th,table.sessions td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}#openProgress{margin-top:12px}
+</style></head><body><main><h1>운동 기록</h1><p id="mode" class="muted">앱 연결 중</p><p id="status" role="status" class="status"></p><section id="selector"><h2>오늘은 어떤 운동을 할까?</h2><div class="choices" id="choices"></div><button id="openProgress" class="wide" hidden>📈 진행 상황 보기</button></section><section id="session" hidden><div class="row"><h2 id="routineTitle"></h2><button id="back">루틴 선택</button></div><label for="date">운동 날짜</label><input type="date" id="date"><p class="muted" id="note"></p><p class="muted" id="focus"></p><div class="row"><b>운동 진행률</b><span id="progress"></span></div><div class="bar"><div id="bar"></div></div><p id="sourceStatus" class="muted"></p><fieldset id="editor"><p id="retainedRecords" class="muted" role="status" hidden></p><div id="exercises"></div><div class="card" id="memoCard"><label for="memo">운동 메모</label><textarea id="memo" placeholder="자극, 자세, 다음 목표"></textarea></div></fieldset><div class="card"><h2>저장 미리보기</h2><pre id="preview"></pre><p class="muted">완료 체크한 종목의 활성 세트만 최종 저장합니다.</p><p id="draftStatus" class="status" role="status"></p><div class="actions"><button id="retryDraft" class="wide" hidden>임시 저장 다시 시도</button><button class="primary wide" id="prepare">저장 검증 및 미리보기</button><p id="saveHint" class="hint" hidden></p><div id="confirmation" hidden><p id="confirmedSummary"></p><button class="primary wide" id="commit">확인 · 원본 저장</button></div><button id="copy" class="wide">임시 기록 복사</button><textarea id="backup" hidden readonly aria-label="복사할 임시 기록"></textarea></div><p id="saveStatus" class="status" role="status"></p><div id="result" class="result" role="status" aria-live="polite" hidden><div class="result-head"><span id="resultIcon" class="result-icon" aria-hidden="true"></span><div><h3 id="resultTitle"></h3><p id="resultDetail" class="muted"></p></div></div><ul id="resultList"></ul><div id="resultActions" class="actions"></div></div></div></section>
+<section id="progressView" hidden><div class="row"><h2>진행 상황</h2><button id="progressBack">루틴 선택</button></div><p class="muted">같은 중량에서 목표 세트 총 반복수로 판단합니다. 증량 직후 반복이 줄어드는 것은 감소로 보지 않습니다. 판정 기준값은 앱 기본값입니다.</p><div id="progressList"></div><div id="progressDetail" hidden></div></section>
+</main>
 <script type="module">
 const $=id=>document.getElementById(id), make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
 const embedded=window.parent!==window; let rpcId=0; let hostOrigin; const pending=new Map(); let initPromise; let initial=null; let busy=false;
@@ -36,6 +39,7 @@ function status(text,err=false){$('status').textContent=text;$('status').classLi
 // Single stable store; DOM nodes do not remount on input. Never hydrate over a dirty draft.
 let store=null, plan=null, revision=0, queue=Promise.resolve(), timer=null, token=null, generation=0;
 let editVersion=0, savedEditVersion=0, pendingDraft=null;
+window.workoutWeb?.setDraftGuard?.(()=>Boolean(store && editVersion!==savedEditVersion));
 const newId=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 function draftKey(r,d){return `v1:${r}:${d}`}
 const BODYWEIGHT=new Set(['풀업','딥스']);
@@ -138,13 +142,215 @@ function activeRecords() {
 function retainedRecords() {
   return store.records.filter(record=>!isActiveRecord(record));
 }
+
+const BADGE={up:'ok',weight_up:'ok',down:'bad',stall:'warn',incomplete:'warn',adapting:'info'};
+const EVENT={weight_up:'▲ 증량 달성',adapting:'새 중량 적응 중',new_config:'구성 변경',gap:'공백 후 재시작'};
+const SVG='http://www.w3.org/2000/svg';
+
+function badge(state) {
+  const label=make('span',state.label,'badge '+(BADGE[state.code]||'neutral'));
+  if (state.detail) label.title=state.detail;
+  return label;
+}
+
+function svgElement(tag,attrs,text) {
+  const element=document.createElementNS(SVG,tag);
+  for (const [key,value] of Object.entries(attrs)) element.setAttribute(key,value);
+  if (text!=null) element.textContent=text;
+  return element;
+}
+
+function sparkline(values) {
+  const width=96,height=26,pad=3;
+  const svg=svgElement('svg',{viewBox:`0 0 ${width} ${height}`,width,height,class:'spark','aria-hidden':'true'});
+  if (!values.length) return svg;
+  const low=Math.min(...values),span=(Math.max(...values)-low)||1;
+  const points=values.map((value,i)=>[
+    values.length===1 ? width/2 : pad+i*(width-2*pad)/(values.length-1),
+    height-pad-(value-low)/span*(height-2*pad),
+  ]);
+  const [cx,cy]=points.at(-1);
+  svg.append(svgElement('polyline',{points:points.map(point=>point.join(',')).join(' ')}),
+    svgElement('circle',{cx,cy,r:2.5}));
+  return svg;
+}
+
+function progressText(progress) {
+  const last=progress.latest;
+  const parts=[(progress.kind==='weighted'?'중량 ':'')+last.weights,`총 ${last.total}회`];
+  if (last.delta!=null) parts.push(`직전 ${last.delta>0?'+':''}${last.delta}회`);
+  parts.push(`상단 ${last.top_reached}/${progress.target.sets}`);
+  return parts.join(' · ');
+}
+
+function progressBlock(progress) {
+  const box=make('div',undefined,'progress');
+  const top=make('div',undefined,'prow-top');
+  top.append(badge(progress.status),sparkline(progress.spark));
+  box.append(top,make('p',progressText(progress),'muted'));
+  if (progress.latest.pr) box.append(make('span','🏅 '+progress.latest.pr,'chip'));
+  return box;
+}
+
+function progressChart(progress) {
+  const sessions=progress.sessions;
+  const width=320,height=170,left=30,right=10,top=14,bottom=26;
+  const values=sessions.map(session=>session.total),low=Math.min(...values),high=Math.max(...values);
+  const span=(high-low)||1;
+  const x=i=>sessions.length===1 ? (left+width-right)/2 : left+i*(width-left-right)/(sessions.length-1);
+  const y=value=>top+(1-(value-low)/span)*(height-top-bottom);
+  const svg=svgElement('svg',{viewBox:`0 0 ${width} ${height}`,class:'chart',role:'img',
+    'aria-label':`${progress.name} 날짜별 목표 세트 총 반복수`});
+  for (const value of new Set([low,Math.round((low+high)/2),high])) {
+    svg.append(svgElement('line',{x1:left,x2:width-right,y1:y(value),y2:y(value),class:'grid'}),
+      svgElement('text',{x:left-4,y:y(value)+3,'text-anchor':'end',class:'axis'},value));
+  }
+  svg.append(svgElement('text',{x:x(0),y:height-8,'text-anchor':sessions.length===1?'middle':'start',
+    class:'axis'},sessions[0].date.slice(5)));
+  if (sessions.length>1) {
+    svg.append(svgElement('text',{x:x(sessions.length-1),y:height-8,'text-anchor':'end',
+      class:'axis'},sessions.at(-1).date.slice(5)));
+  }
+  let previous=null;
+  for (const [i,session] of sessions.entries()) {
+    if (session.excluded) continue;
+    if (previous!==null) {
+      const last=sessions[previous];
+      if (last.segment===session.segment) {
+        svg.append(svgElement('line',{x1:x(previous),y1:y(last.total),x2:x(i),y2:y(session.total),class:'trend'}));
+      } else {
+        const mid=(x(previous)+x(i))/2;
+        svg.append(svgElement('line',{x1:mid,x2:mid,y1:top,y2:height-bottom,class:'boundary'}));
+      }
+    }
+    previous=i;
+  }
+  for (const [i,session] of sessions.entries()) {
+    const point=svgElement('circle',{cx:x(i),cy:y(session.total),r:3.5,class:session.excluded?'pt off':'pt'});
+    const text=[session.date,session.weights,`${session.reps.join('/')} = ${session.total}회`,session.excluded,
+      EVENT[session.event]].filter(Boolean).join(' · ');
+    point.append(svgElement('title',{},text));
+    svg.append(point);
+    if (session.event==='weight_up') {
+      svg.append(svgElement('text',{x:x(i),y:y(session.total)-7,'text-anchor':'middle',class:'mark'},'▲'));
+    }
+  }
+  return svg;
+}
+
+async function openProgress() {
+  if (busy || $('selector').hidden) return;
+  busy=true;
+  $('selector').hidden=true;
+  $('progressView').hidden=false;
+  $('progressList').hidden=false;
+  $('progressDetail').hidden=true;
+  const list=$('progressList');
+  list.replaceChildren(make('p','불러오는 중…','muted'));
+  try {
+    const overview=await call('get_progress');
+    list.replaceChildren();
+    for (const group of overview.groups) {
+      list.append(make('h3',group.label,'group'));
+      for (const name of group.exercises) {
+        const progress=overview.exercises[name];
+        const row=make('button',undefined,'prow');
+        row.type='button';
+        const left=make('div');
+        left.append(make('b',name),make('p',progress.latest?progressText(progress):'기록 없음','muted'));
+        const side=make('div',undefined,'prow-side');
+        side.append(badge(progress.status),sparkline(progress.spark));
+        row.append(left,side);
+        row.onclick=()=>openProgressDetail(name);
+        list.append(row);
+      }
+    }
+    status('진행 상황 조회 완료');
+  } catch (error) {
+    list.replaceChildren(make('p',error.message,'warning'));
+    status(error.message,true);
+  } finally {
+    busy=false;
+  }
+}
+
+async function openProgressDetail(name) {
+  if (busy) return;
+  busy=true;
+  $('progressList').hidden=true;
+  const detail=$('progressDetail');
+  detail.hidden=false;
+  const back=make('button','← 종목 목록');
+  back.onclick=()=>{
+    if (busy) return;
+    detail.hidden=true;
+    $('progressList').hidden=false;
+  };
+  const content=make('div');
+  content.append(make('p','불러오는 중…','muted'));
+  detail.replaceChildren(back,content);
+  try {
+    renderProgressDetail(content,(await call('get_progress',{exercise:name})).exercise);
+  } catch (error) {
+    content.replaceChildren(make('p',error.message,'warning'));
+  } finally {
+    busy=false;
+  }
+}
+
+function renderProgressDetail(content,progress) {
+  const head=make('div',undefined,'row');
+  head.append(make('h2',progress.name),badge(progress.status));
+  content.replaceChildren(head,make('p',progress.status.detail,'muted'),make('p',
+    `기준: ${progress.basis} · 목표 ${progress.target.sets}세트 × ${progress.target.reps_min}~${progress.target.reps_max}회`,'muted'));
+  if (!progress.sessions.length) {
+    content.append(make('p','기록이 없습니다.','muted'));
+    return;
+  }
+  content.append(progressChart(progress),make('p',
+    '점: 날짜별 목표 세트 총 반복수 · 선은 같은 중량끼리만 이음 · 점선: 중량·구성 변경 · ▲ 증량 달성 · 빈 점: 비교 제외','muted'));
+  const last=progress.latest;
+  const stats=make('div',undefined,'stats');
+  for (const [label,value] of [
+    ['최근',`${last.date} · ${progressText(progress)}`],['같은 중량 기록',last.pr||'—'],
+    ['볼륨 (중량×반복 합)',last.volume??'—'],['추정 1RM (10회 이하 세트)',last.e1rm??'—'],
+  ]) {
+    const row=make('div');
+    row.append(make('small',label),make('span',value));
+    stats.append(row);
+  }
+  const table=make('table',undefined,'sessions');
+  const headers=make('tr');
+  for (const title of ['날짜','중량','반복','합계','메모']) headers.append(make('th',title));
+  table.append(headers);
+  for (const session of [...progress.sessions].reverse().slice(0,15)) {
+    const row=make('tr');
+    const note=[EVENT[session.event],session.excluded,session.pr].filter(Boolean).join(' · ');
+    for (const value of [session.date.slice(2),session.weights,session.reps.join('/'),session.total,note]) {
+      row.append(make('td',value));
+    }
+    table.append(row);
+  }
+  content.append(stats,table);
+}
+
+$('openProgress').onclick=openProgress;
+$('progressBack').onclick=()=>{
+  if (busy) return;
+  $('progressView').hidden=true;
+  $('progressList').replaceChildren();
+  $('progressDetail').replaceChildren();
+  $('selector').hidden=false;
+  status('운동을 선택하세요');
+};
+
 function renderRetainedRecords() {
   const names=retainedRecords().map(record=>record.name);
   $('retainedRecords').hidden=!names.length;
   $('retainedRecords').textContent=names.length
     ? `보존 종목: ${names.join(', ')} · 현재 루틴의 저장 대상에서 제외됩니다. 임시 기록 복사에서 입력값을 확인할 수 있습니다.` : '';
 }
-async function showChoices(d){const neon=d.mode==='neon-demo';$('commit').textContent=neon?'확인 · 운동 기록 저장':'확인 · 원본 저장';$('mode').textContent=neon?'내 운동 기록 · 로그인한 계정 전용':d.mode==='drive'?'Google Drive 연결 모드':'테스트 모드 · 실제 원본 수정 없음';$('choices').replaceChildren();for(const r of d.routines){const b=make('button',r.label);b.onclick=()=>select(r.id);$('choices').append(b)}status('운동을 선택하세요');if(d.requested&&d.routines.some(r=>r.id===d.requested))await select(d.requested)}
+async function showChoices(d){const neon=d.mode==='neon-demo';$('openProgress').hidden=!neon;$('commit').textContent=neon?'확인 · 운동 기록 저장':'확인 · 원본 저장';$('mode').textContent=neon?'내 운동 기록 · 로그인한 계정 전용':d.mode==='drive'?'Google Drive 연결 모드':'테스트 모드 · 실제 원본 수정 없음';$('choices').replaceChildren();for(const r of d.routines){const b=make('button',r.label);b.onclick=()=>select(r.id);$('choices').append(b)}status('운동을 선택하세요');if(d.requested&&d.routines.some(r=>r.id===d.requested))await select(d.requested)}
 function lockEditor(locked) {
   $('editor').disabled=locked;
   $('date').disabled=locked;
@@ -186,7 +392,7 @@ async function select(routine,date) {
     $('selector').querySelectorAll('button').forEach(button => button.disabled=false);
   }
 }
-function renderSession(){ hideResult();$('selector').hidden=true;$('session').hidden=false;$('routineTitle').textContent=plan.label;$('note').textContent=plan.note||'';$('focus').textContent=plan.exercises.length?'과부하 핵심: 자세를 유지하며 같은 중량에서 총 반복수 1~2회 증가를 우선하세요. 통증·피로 시 강도를 줄이세요.':'';$('date').value=store.date;$('memo').value=store.memo;$('sourceStatus').textContent=plan.source_verified?(initial?.mode==='neon-demo'?'확정 운동 기록 조회 완료 · 제안값은 실제 수행값이 아님':'원본 실제 셀 확인 완료 · 제안값은 실제 수행값이 아님'):plan.routine==='REST'?'휴식일 · 저장할 운동 없음':'원본 확인 미완료 · 최종 저장 비활성화';$('confirmation').hidden=true;$('saveStatus').textContent='';$('backup').hidden=true;$('backup').value='';renderRetainedRecords();$('exercises').replaceChildren();for(const rec of activeRecords()){const cfg=plan.exercises.find(x=>x.name===rec.name);const card=make('section',undefined,'card');card.dataset.exercise=rec.name;const head=make('div',undefined,'row');head.append(make('h2',rec.name));const doneLabel=make('label','완료');const check=make('input');check.type='checkbox';check.checked=rec.done;check.onchange=()=>update(()=>{rec.done=check.checked});doneLabel.prepend(check);head.append(doneLabel);card.append(head);const h=make('div',undefined,'history');const last=cfg.history;h.append(make('p',last?`최근 · ${last.date}${last.cell?` (${last.cell})`:''}`:cfg.history_status==='no_history'?'최근 기록 없음':'최근 기록 조회 미완료','muted'));if(last)h.append(make('b',formatSets(last)));h.append(make('p',`목표 ${cfg.count}세트 × ${cfg.low}~${cfg.high}회 · 휴식 ${restText(cfg.rest)}`));h.append(make('p',cfg.goal.map(g=>`${g.bodyweight?'맨몸':g.weight||'—'} × ${g.reps||'—'}`).join(' / '),'muted'));card.append(h);const ulabel=make('label','중량 단위 (선택) ');const units=make('select');units.setAttribute('aria-label',rec.name+' 중량 단위');for(const [val,txt] of [['','미지정'],['kg','kg'],['lb','lb']]){const o=make('option',txt);o.value=val;units.append(o)}units.value=rec.sets[0]?.unit||'';units.onchange=()=>update(()=>rec.sets.forEach(s=>s.unit=units.value||null));ulabel.append(units);card.append(ulabel);const labels=make('div',undefined,'set');for(const t of ['세트','중량','반복수',''])labels.append(make('small',t));card.append(labels);const list=make('div');card.append(list);const add=make('button','＋ 세트 추가','wide');card.append(add);
+function renderSession(){ hideResult();$('selector').hidden=true;$('session').hidden=false;$('routineTitle').textContent=plan.label;$('note').textContent=plan.note||'';$('focus').textContent=plan.exercises.length?'과부하 핵심: 자세를 유지하며 같은 중량에서 총 반복수 1~2회 증가를 우선하세요. 통증·피로 시 강도를 줄이세요.':'';$('date').value=store.date;$('memo').value=store.memo;$('sourceStatus').textContent=plan.source_verified?(initial?.mode==='neon-demo'?'확정 운동 기록 조회 완료 · 제안값은 실제 수행값이 아님':'원본 실제 셀 확인 완료 · 제안값은 실제 수행값이 아님'):plan.routine==='REST'?'휴식일 · 저장할 운동 없음':'원본 확인 미완료 · 최종 저장 비활성화';$('confirmation').hidden=true;$('saveStatus').textContent='';$('backup').hidden=true;$('backup').value='';renderRetainedRecords();$('exercises').replaceChildren();for(const rec of activeRecords()){const cfg=plan.exercises.find(x=>x.name===rec.name);const card=make('section',undefined,'card');card.dataset.exercise=rec.name;const head=make('div',undefined,'row');head.append(make('h2',rec.name));const doneLabel=make('label','완료');const check=make('input');check.type='checkbox';check.checked=rec.done;check.onchange=()=>update(()=>{rec.done=check.checked});doneLabel.prepend(check);head.append(doneLabel);card.append(head);const h=make('div',undefined,'history');const last=cfg.history;h.append(make('p',last?`최근 · ${last.date}${last.cell?` (${last.cell})`:''}`:cfg.history_status==='no_history'?'최근 기록 없음':'최근 기록 조회 미완료','muted'));if(last)h.append(make('b',formatSets(last)));h.append(make('p',`목표 ${cfg.count}세트 × ${cfg.low}~${cfg.high}회 · 휴식 ${restText(cfg.rest)}`));h.append(make('p',cfg.goal.map(g=>`${g.bodyweight?'맨몸':g.weight||'—'} × ${g.reps||'—'}`).join(' / '),'muted'));card.append(h);if(cfg.progress?.latest)card.append(progressBlock(cfg.progress));const ulabel=make('label','중량 단위 (선택) ');const units=make('select');units.setAttribute('aria-label',rec.name+' 중량 단위');for(const [val,txt] of [['','미지정'],['kg','kg'],['lb','lb']]){const o=make('option',txt);o.value=val;units.append(o)}units.value=rec.sets[0]?.unit||'';units.onchange=()=>update(()=>rec.sets.forEach(s=>s.unit=units.value||null));ulabel.append(units);card.append(ulabel);const labels=make('div',undefined,'set');for(const t of ['세트','중량','반복수',''])labels.append(make('small',t));card.append(labels);const list=make('div');card.append(list);const add=make('button','＋ 세트 추가','wide');card.append(add);
 function rows(){list.replaceChildren();const active=rec.sets.filter(s=>s.active);for(const [i,s] of active.entries()){const line=make('div',undefined,'set');line.append(make('span',`${i+1}세트`,'muted'));const w=make('input'),r=make('input');w.inputMode='decimal';r.inputMode='numeric';w.value=s.weight;r.value=s.reps;w.id=`${s.id}-w`;r.id=`${s.id}-r`;w.setAttribute('aria-label',`${rec.name} ${i+1}세트 중량${s.unit?' '+s.unit:''}`);r.setAttribute('aria-label',`${rec.name} ${i+1}세트 반복수`);w.placeholder=s.bodyweight?'맨몸 0':'중량';r.placeholder='횟수';w.oninput=()=>update(()=>{s.weight=w.value;s.bodyweight=BODYWEIGHT.has(rec.name)&&Number(w.value.trim()||0)===0});r.oninput=()=>update(()=>{s.reps=r.value});const del=make('button','−');del.disabled=active.length===1;del.setAttribute('aria-label',`${i+1}세트 삭제`);del.onclick=()=>{update(()=>s.active=false);rows()};line.append(w,r,del);list.append(line)}add.disabled=active.length>=5}
 add.onclick=()=>{update(()=>{const hidden=rec.sets.find(s=>!s.active);if(hidden)hidden.active=true;else{const last=rec.sets.at(-1);rec.sets.push({id:newId(),weight:last?.weight||'',reps:'',unit:last?.unit||null,bodyweight:last?.bodyweight||false,active:true})}});rows()};rows();$('exercises').append(card)}renderSummary()}
 function payload(){return {date:store.date,routine:store.routine,memo:store.memo,records:activeRecords().filter(r=>r.done).map(r=>({name:r.name,sets:r.sets.filter(s=>s.active).map(({weight,reps,unit,bodyweight})=>({weight,reps,unit,bodyweight}))}))}}
