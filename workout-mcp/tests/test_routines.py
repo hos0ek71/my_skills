@@ -84,6 +84,8 @@ class RoutineToolsTest(unittest.TestCase):
         self.assertTrue(found['list_routines'].annotations.readOnlyHint)
         self.assertTrue(found['apply_routine_change'].annotations.destructiveHint)
         self.assertEqual(found['get_routine'].meta['ui'], {'visibility': ['app']})
+        self.assertNotIn('ui', found['get_progress'].meta or {}, 'the model can answer progress questions')
+        self.assertTrue(found['get_progress'].annotations.readOnlyHint)
 
 
 @unittest.skipUnless(os.getenv('WORKOUT_TEST_POSTGRES_DSN'), 'requires isolated test Postgres')

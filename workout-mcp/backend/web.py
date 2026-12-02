@@ -99,6 +99,8 @@ def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key):
         'open_workout': service.open, 'get_routine': service.routine, 'get_draft': service.draft,
         'save_draft': service.save_draft, 'prepare_save': service.prepare, 'commit_save': service.commit,
     }
+    if hasattr(service, 'progress'):
+        tools['get_progress'] = service.progress
     manifest = {
         'name': '운동 기록', 'short_name': '운동 기록', 'lang': 'ko', 'start_url': '/app', 'scope': '/',
         'display': 'standalone', 'background_color': '#ffffff', 'theme_color': '#176c52',

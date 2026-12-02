@@ -97,6 +97,17 @@ def create_server(
 
     if hasattr(service, 'list_routines'):
         register_routine_tools(server, service)
+    if hasattr(service, 'progress'):
+        @server.tool(annotations=read_only)
+        def get_progress(exercise: str | None = None) -> dict[str, Any]:
+            """종목별 점진적 과부하 진행 상황을 조회합니다.
+
+            기준: 같은 중량에서 목표 세트 총 반복수. 직전 중량에서 모든 세트가 범위 상단에 닿은 뒤
+            새 중량에서 모든 세트가 하단 이상이면 '증량 달성'으로 따로 봅니다.
+            exercise가 없으면 현재 루틴의 모든 종목 상태(status, latest, spark)를, 있으면 그 종목의
+            날짜별 기록(sessions)까지 돌려줍니다. 상태 판정 기준값은 앱 기본값이며 근성장을 직접 측정하지 않습니다.
+            """
+            return _invoke(service.progress, exercise)
 
     return server
 

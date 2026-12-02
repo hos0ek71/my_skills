@@ -127,6 +127,18 @@ class PostgresWorkoutStore:
             raise Blocked('확정 기록 DB 조회 실패. 다시 시도하세요.') from None
         return {name: {**record, 'date': day.isoformat()} for name, day, record in rows}
 
+    def history(self, exercises):
+        """All confirmed records for these exercises, oldest first."""
+        rows = self._query(
+            'SELECT exercise, workout_date, record FROM workout_private_records '
+            'WHERE owner=%s AND exercise=ANY(%s) ORDER BY exercise, workout_date',
+            (owner_key(), list(exercises)), '확정 기록 DB 조회 실패. 다시 시도하세요.',
+        )
+        result = {}
+        for name, day, record in rows:
+            result.setdefault(name, []).append({'date': day.isoformat(), 'record': record})
+        return result
+
     def prepare(self, payload, routine_version):
         owner = owner_key()
         token = uuid4().hex

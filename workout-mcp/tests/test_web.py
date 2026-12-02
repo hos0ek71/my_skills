@@ -190,3 +190,91 @@ class SharedAccountTest(unittest.TestCase):
                     self.assertEqual(result.structuredContent['data'], {'memo': 'from web'})
 
         asyncio.run(exercise())
+
+    def test_progress_is_read_only_and_matches_between_web_and_chatgpt(self):
+        from backend.postgres_store import PostgresWorkoutStore, owner_for
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+
+        subject = f'user_{uuid4().hex}'
+        other = f'user_{uuid4().hex}'
+        dsn = os.environ['WORKOUT_TEST_POSTGRES_DSN']
+        store = PostgresWorkoutStore(dsn)
+        owner = owner_for(ISSUER, subject)
+        name = '티바로우'
+        payload = {'routine': 'PULL A', 'date': '2026-11-25', 'records': [
+            {'name': name, 'sets': [{'weight': '30', 'reps': '10', 'unit': 'kg'}] * 3},
+        ]}
+
+        def snapshot():
+            with store.connect() as conn:
+                return (
+                    conn.execute('SELECT * FROM workout_private_records WHERE owner=%s ORDER BY workout_date, exercise',
+                                 (owner,)).fetchall(),
+                    conn.execute('SELECT * FROM workout_private_drafts WHERE owner=%s ORDER BY id',
+                                 (owner,)).fetchall(),
+                    conn.execute('SELECT * FROM workout_private_confirmations WHERE owner=%s ORDER BY token',
+                                 (owner,)).fetchall(),
+                )
+
+        @asynccontextmanager
+        async def chatgpt(transport, account):
+            headers = {'Authorization': f'Bearer oauth-{account}'}
+            async with httpx.AsyncClient(transport=transport, headers=headers) as http:
+                async with streamable_http_client(RESOURCE, http_client=http) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        yield session
+
+        async def exercise():
+            app = make_app(dsn)
+            async with app.router.lifespan_context(app):
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as web:
+                    async def call(tool, arguments=None, account=subject):
+                        headers = {'Authorization': f'Bearer web-{account}', 'Origin': ORIGIN}
+                        response = await web.post('/api/tool', headers=headers, json={
+                            'name': tool, 'arguments': arguments or {},
+                        })
+                        self.assertEqual(response.status_code, 200, response.text)
+                        return response.json()['structuredContent']
+
+                    prepared = await call('prepare_save', {'payload': payload})
+                    self.assertEqual(prepared['state'], 'prepared')
+                    committed = await call('commit_save', {'token': prepared['token']})
+                    self.assertEqual(committed['state'], 'verified')
+                    draft = {**payload, 'date': '2026-11-26', 'memo': 'synthetic draft'}
+                    saved = await call('save_draft', {'id': 'v1:PULL A:2026-11-26', 'revision': 0, 'data': draft})
+                    self.assertEqual(saved['revision'], 1)
+                    pending = await call('prepare_save', {'payload': draft})
+                    self.assertEqual(pending['state'], 'prepared')
+                    before = snapshot()
+
+                    denied = await web.post('/api/tool', json={'name': 'get_progress'})
+                    self.assertEqual(denied.status_code, 401)
+                    overview = await call('get_progress')
+                    detail = await call('get_progress', {'exercise': name})
+                    self.assertEqual(overview['exercises'][name]['spark'], [30])
+                    self.assertNotIn('sessions', overview['exercises'][name])
+                    self.assertEqual([item['total'] for item in detail['exercise']['sessions']], [30])
+                    missing = await call('get_progress', {'exercise': '없는 종목'})
+                    self.assertEqual(missing['state'], 'error')
+                    stranger = await call('get_progress', {'exercise': name}, other)
+                    self.assertEqual(stranger['exercise']['sessions'], [])
+
+                    async with chatgpt(transport, subject) as session:
+                        tool = next(t for t in (await session.list_tools()).tools if t.name == 'get_progress')
+                        self.assertTrue(tool.annotations.readOnlyHint)
+                        self.assertNotIn('ui', tool.meta or {})
+                        self.assertIn('exercise', tool.inputSchema['properties'])
+                        self.assertNotIn('exercise', tool.inputSchema.get('required', []))
+                        all_result = await session.call_tool('get_progress', {})
+                        self.assertEqual(all_result.structuredContent, overview)
+                        one_result = await session.call_tool('get_progress', {'exercise': name})
+                        self.assertEqual(one_result.structuredContent, detail)
+                    async with chatgpt(transport, other) as session:
+                        other_result = await session.call_tool('get_progress', {'exercise': name})
+                        self.assertEqual(other_result.structuredContent, stranger)
+                    self.assertEqual(snapshot(), before)
+
+        asyncio.run(exercise())
