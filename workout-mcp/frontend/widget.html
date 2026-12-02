@@ -39,6 +39,7 @@ function status(text,err=false){$('status').textContent=text;$('status').classLi
 // Single stable store; DOM nodes do not remount on input. Never hydrate over a dirty draft.
 let store=null, plan=null, revision=0, queue=Promise.resolve(), timer=null, token=null, generation=0;
 let editVersion=0, savedEditVersion=0, pendingDraft=null;
+window.workoutWeb?.setDraftGuard?.(()=>Boolean(store && editVersion!==savedEditVersion));
 const newId=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 function draftKey(r,d){return `v1:${r}:${d}`}
 const BODYWEIGHT=new Set(['풀업','딥스']);

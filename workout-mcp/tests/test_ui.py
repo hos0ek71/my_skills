@@ -445,40 +445,100 @@ def test_progress_navigation_waits_for_draft_conflict_recovery(hosted_routine, w
     assert service.draft(PULL_KEY)['data']['memo'] == '다른 화면'
 
 
-def test_progress_is_hidden_when_web_account_changes(hosted_routine, workout_browser):
+@pytest.fixture
+def web_account_page(hosted_routine, workout_browser):
     new_page, html, _, _ = workout_browser
     page = new_page(hosted_routine)
     shell = (ROOT / 'frontend/web-auth.js').read_text()
     mock_clerk = '''
+        window.switchWorkoutAccount = (id) => {
+          window.Clerk.user = id ? {id} : null;
+          window.Clerk.session = id ? {getToken: async () => 'session-' + id} : null;
+          window.updateClerkSession?.({session: window.Clerk.session});
+        };
         window.Clerk = {
-          loaded: true, isSignedIn: true, user: {id: 'synthetic-a'},
-          session: {getToken: async () => 'synthetic-web-session'},
+          loaded: true, isSignedIn: true,
           load: async () => {}, mountSignIn() {}, unmountSignIn() {},
           addListener(listener) { window.updateClerkSession = listener; },
+          async signOut() { window.switchWorkoutAccount(null); },
         };
+        window.switchWorkoutAccount('synthetic-a');
     '''
     html = html.replace('<script type="module">', f'<script>{mock_clerk}{shell}</script><script type="module">')
+    require_auth = '''
+        window.fetch=async (_url,options)=>{
+          const token=options.headers.Authorization;
+          if(token!=='Bearer session-synthetic-a') return {ok:false,status:401};
+          return {ok:true,status:200,json:async()=>window.testTool(JSON.parse(options.body))};
+        };
+    '''
+    start = html.index('window.fetch=')
+    end = html.index('</script>', start)
+    html = html[:start] + require_auth + html[end:]
     page.route('https://workout.test/app', lambda route: route.fulfill(content_type='text/html', body=html))
     page.goto('https://workout.test/app')
+    return page, hosted_routine
+
+
+def test_progress_is_hidden_when_web_account_changes(web_account_page):
+    page, _ = web_account_page
     page.locator('#openProgress').click()
     expect(page.locator('#progressList').get_by_role('button', name=re.compile(r'티바로우'))).to_be_visible()
 
-    page.evaluate('''() => {
-        window.Clerk.user = null;
-        window.Clerk.session = null;
-        window.updateClerkSession({session: null});
-    }''')
+    page.evaluate("window.switchWorkoutAccount(null)")
     expect(page.locator('#progressView')).to_be_hidden()
     expect(page.locator('#webSignIn')).to_be_attached()
     with page.expect_navigation(wait_until='load'):
-        page.evaluate('''() => {
-            window.Clerk.user = {id: 'synthetic-b'};
-            window.Clerk.session = {getToken: async () => 'synthetic-other-session'};
-            window.updateClerkSession({session: window.Clerk.session});
-        }''')
+        page.evaluate("window.switchWorkoutAccount('synthetic-b')")
     expect(page.locator('#selector')).to_be_visible()
     expect(page.locator('#progressView')).to_be_hidden()
     expect(page.locator('#progressList')).to_be_empty()
+
+
+@pytest.mark.parametrize('conflict', [False, True], ids=['pending', 'revision-conflict'])
+def test_web_account_change_preserves_unsaved_draft(web_account_page, conflict):
+    page, service = web_account_page
+    page.get_by_role('button', name='등 A · PULL A').click()
+    expect(page.locator('#session')).to_be_visible()
+    page.locator('#memo').fill('저장된 메모')
+    saved(page)
+    before = service.draft(PULL_KEY)
+
+    if conflict:
+        service.save_draft(PULL_KEY, before['revision'], {**before['data'], 'memo': '다른 화면 메모'})
+        page.locator('#memo').fill('아직 복사하지 않은 충돌 메모')
+        expect(page.locator('#draftStatus')).to_contain_text('덮어쓰기 차단')
+        page.evaluate("window.switchWorkoutAccount('synthetic-b')")
+    else:
+        page.evaluate("""() => {
+          const memo = document.getElementById('memo');
+          memo.value = '아직 자동 저장되지 않은 메모';
+          memo.dispatchEvent(new Event('input', {bubbles: true}));
+          window.switchWorkoutAccount('synthetic-b');
+        }""")
+
+    expect(page.locator('#session')).to_be_hidden()
+    expect(page.locator('#webAuthStatus')).to_contain_text('기존 계정으로 다시 로그인')
+    expect(page.locator('#webUser')).not_to_contain_text('synthetic-a')
+    assert service.draft(PULL_KEY)['data']['memo'] == ('다른 화면 메모' if conflict else '저장된 메모')
+    page.locator('#webSignOut').click()
+    page.evaluate("window.switchWorkoutAccount('synthetic-a')")
+    expect(page.locator('#session')).to_be_visible()
+
+    if conflict:
+        page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+          writeText: async () => { throw Error('합성 클립보드 실패'); },
+        }})""")
+        page.locator('#copy').click()
+        expect(page.locator('#backup')).to_have_value(re.compile('아직 복사하지 않은 충돌 메모'))
+        assert service.draft(PULL_KEY)['data']['memo'] == '다른 화면 메모'
+    else:
+        expect(page.locator('#memo')).to_have_value('아직 자동 저장되지 않은 메모')
+        expect(page.locator('#draftStatus')).to_contain_text(re.compile('임시 기록 저장됨|임시 저장 실패'))
+        if page.locator('#retryDraft').is_visible():
+            page.locator('#retryDraft').click()
+        saved(page)
+        assert service.draft(PULL_KEY)['data']['memo'] == '아직 자동 저장되지 않은 메모'
 
 
 def test_routine_change_while_editor_open_requires_new_preview(routine_editor):
