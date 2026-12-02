@@ -235,29 +235,39 @@ $('date').onchange=async () => {
   else $('date').value=store.date;
 };
 function lockForSave(locked){$('editor').disabled=locked;$('date').disabled=locked;$('back').disabled=locked}
+async function refreshPlanForPreview() {
+  const nextPlan=await call('get_routine',{routine:store.routine});
+  if (JSON.stringify(nextPlan)!==JSON.stringify(plan)) {
+    const orderChanged=nextPlan.exercises.length!==plan.exercises.length ||
+      nextPlan.exercises.some((exercise,index)=>exercise.name!==plan.exercises[index].name);
+    const merged=mergeDraftWithPlan(nextPlan,store.date,store);
+    plan=nextPlan;
+    store=merged.data;
+    renderSession();
+    if (merged.changed) scheduleDraftSave();
+    if (orderChanged) {
+      $('saveStatus').textContent='루틴이 변경됐습니다. 최신 운동 목록을 확인한 뒤 다시 미리보기를 열어 주세요.';
+      return true;
+    }
+  }
+  if (!plan.source_verified) throw Error('최신 운동 기록을 확인할 수 없습니다.');
+  return false;
+}
 async function prepareSave(){
   if(busy)return;
   token=null;$('confirmation').hidden=true;
+  $('confirmedSummary').textContent='';
   busy=true;hideResult();lockForSave(true);$('saveStatus').textContent='저장할 내용을 검증하는 중…';renderSummary();
   try{
     await flush();
-    const nextPlan=await call('get_routine',{routine:store.routine});
-    if (JSON.stringify(nextPlan)!==JSON.stringify(plan)) {
-      const nextOrder=nextPlan.exercises.map(exercise=>exercise.name);
-      const orderChanged=nextOrder.length!==plan.exercises.length ||
-        nextOrder.some((name,index)=>name!==plan.exercises[index].name);
-      const merged=mergeDraftWithPlan(nextPlan,store.date,store);
-      plan=nextPlan;
-      store=merged.data;
-      renderSession();
-      if (merged.changed) scheduleDraftSave();
-      if (orderChanged) {
-        $('saveStatus').textContent='루틴이 변경됐습니다. 최신 운동 목록을 확인한 뒤 다시 미리보기를 열어 주세요.';
-        return;
-      }
-    }
-    if (!plan.source_verified) throw Error('최신 운동 기록을 확인할 수 없습니다.');
-    const p=await call('prepare_save',{payload:payload()});
+    if (await refreshPlanForPreview()) return;
+    const attempt=await call('prepare_save',{payload:payload()}).then(
+      preview=>({preview}),error=>({error}),
+    );
+    // The routine can change while prepare_save runs, even if it returned a valid token.
+    if (await refreshPlanForPreview()) return;
+    if (attempt.error) throw attempt.error;
+    const p=attempt.preview;
     $('saveStatus').textContent='';
     if(p.state==='duplicate'){
       token=null;$('confirmation').hidden=true;

@@ -3,6 +3,7 @@ import os
 import re
 from copy import deepcopy
 from pathlib import Path
+from uuid import uuid4
 import pytest
 from playwright.sync_api import expect, sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
@@ -55,7 +56,48 @@ REPLACED_ORDER = ['풀업', '티바로우', '로우머신', '벤트오버 레이
 
 
 @pytest.fixture
-def routine_editor(preview, monkeypatch):
+def workout_browser():
+    html = (ROOT / 'frontend/widget.html').read_text().replace(
+        '<script type="module">',
+        '<script>window.fetch=async (_url,options)=>({ok:true,status:200,'
+        'json:async()=>window.testTool(JSON.parse(options.body))});</script><script type="module">',
+    )
+    calls = []
+    faults = {}
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            executable_path=os.environ.get('CHROMIUM_PATH') or
+            ('/usr/bin/chromium' if Path('/usr/bin/chromium').exists() else None), args=['--no-sandbox'],
+        )
+
+        def new_page(service, width=393):
+            def bridge(_source, request):
+                name = request['name']
+                arguments = request.get('arguments', {})
+                calls.append(deepcopy(request))
+                try:
+                    if name in faults:
+                        return {'structuredContent': faults.pop(name)(arguments)}
+                    if name == 'open_workout':
+                        return {'structuredContent': {**service.open(), 'date': DAY}}
+                    method = {'get_routine': 'routine', 'get_draft': 'draft', 'save_draft': 'save_draft',
+                              'prepare_save': 'prepare', 'commit_save': 'commit'}[name]
+                    return {'structuredContent': getattr(service, method)(**arguments)}
+                except Exception as error:
+                    return {'isError': True, 'content': [{'text': str(error)}]}
+
+            page = browser.new_page(viewport={'width': width, 'height': 852},
+                                    is_mobile=width == 393, has_touch=width == 393)
+            page.expose_binding('testTool', bridge)
+            return page
+
+        yield new_page, html, calls, faults
+        browser.close()
+
+
+@pytest.fixture
+def routine_editor(preview, monkeypatch, workout_browser):
     from backend.routines import default_internal
     from backend.service import goal
 
@@ -74,43 +116,28 @@ def routine_editor(preview, monkeypatch):
         return plan
 
     monkeypatch.setattr(preview, 'routine', routine_with_history)
-    html = (ROOT / 'frontend/widget.html').read_text().replace(
-        '<script type="module">',
-        '<script>window.fetch=async (_url,options)=>({ok:true,status:200,'
-        'json:async()=>window.testTool(JSON.parse(options.body))});</script><script type="module">',
-    )
-    calls = []
-    faults = {}
+    new_page, html, calls, faults = workout_browser
+    return preview, routines, lambda width=393: new_page(preview, width), html, calls, faults
 
-    def bridge(_source, request):
-        name = request['name']
-        arguments = request.get('arguments', {})
-        calls.append(deepcopy(request))
-        try:
-            if name in faults:
-                return {'structuredContent': faults.pop(name)(arguments)}
-            if name == 'open_workout':
-                return {'structuredContent': {**preview.open(), 'date': DAY}}
-            method = {'get_routine': 'routine', 'get_draft': 'draft', 'save_draft': 'save_draft',
-                      'prepare_save': 'prepare', 'commit_save': 'commit'}[name]
-            return {'structuredContent': getattr(preview, method)(**arguments)}
-        except Exception as error:
-            return {'isError': True, 'content': [{'text': str(error)}]}
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            executable_path=os.environ.get('CHROMIUM_PATH') or
-            ('/usr/bin/chromium' if Path('/usr/bin/chromium').exists() else None), args=['--no-sandbox'],
-        )
+@pytest.fixture
+def hosted_routine(monkeypatch):
+    from backend.neon_service import NeonWorkoutService
+    from backend.postgres_store import PostgresWorkoutStore
 
-        def new_page(width=393):
-            page = browser.new_page(viewport={'width': width, 'height': 852},
-                                    is_mobile=width == 393, has_touch=width == 393)
-            page.expose_binding('testTool', bridge)
-            return page
-
-        yield preview, routines, new_page, html, calls, faults
-        browser.close()
+    dsn = os.environ.get('WORKOUT_TEST_POSTGRES_DSN')
+    if not dsn:
+        pytest.skip('requires isolated test Postgres')
+    owner = uuid4().hex
+    monkeypatch.setattr('backend.postgres_store.owner_key', lambda: owner)
+    store = PostgresWorkoutStore(dsn)
+    store.initialize()
+    service = NeonWorkoutService(store)
+    routines = service.list_routines()['routines']
+    pull = next(routine for routine in routines if routine['id'] == 'PULL A')
+    pull['exercises'] = pull['exercises'][:4]
+    service.apply_routines(service.propose_routines(routines)['token'])
+    return service
 
 
 def open_pull(page, html):
@@ -359,3 +386,104 @@ def test_routine_draft_with_different_date_is_not_merged(routine_editor):
     expect(page.locator('#status')).to_contain_text('날짜')
     expect(page.locator('#session')).to_be_hidden()
     assert service.draft(PULL_KEY)['data'] == original
+
+
+@pytest.mark.parametrize('width', [393, 1280])
+@pytest.mark.parametrize('change', ['add', 'remove', 'replace', 'reorder'])
+def test_routine_changes_between_read_and_prepare_require_retry(hosted_routine, workout_browser, width, change):
+    from backend.workbook import Blocked
+
+    service = hosted_routine
+    new_page, html, calls, faults = workout_browser
+    page = new_page(service, width)
+    enter_pull_draft(page, html)
+    cable = card_for(page, '케이블 로우')
+    if change == 'remove':
+        for index in (1, 2):
+            page.get_by_label(f'케이블 로우 {index}세트 중량', exact=True).fill('17')
+            page.get_by_label(f'케이블 로우 {index}세트 반복수', exact=True).fill('12')
+    else:
+        cable.get_by_role('checkbox').uncheck()
+    saved(page)
+    original = service.draft(PULL_KEY)
+    routines = service.list_routines()['routines']
+    exercises = next(routine['exercises'] for routine in routines if routine['id'] == 'PULL A')
+    machine = {**exercises[2], 'name': '로우머신', 'sets': 2}
+    if change == 'add':
+        exercises.append(machine)
+    elif change == 'remove':
+        exercises.pop(2)
+    elif change == 'replace':
+        exercises[2] = machine
+    else:
+        exercises.reverse()
+    proposed = service.propose_routines(routines)
+    expected_order = [exercise['name'] for exercise in exercises]
+    attempt_start = len(calls)
+    issued, errors = [], []
+
+    def apply_before_token(args):
+        assert calls[-2]['name'] == 'get_routine'
+        assert service.apply_routines(proposed['token'])['state'] == 'applied'
+        try:
+            response = service.prepare(**args)
+        except Blocked as error:
+            errors.append(str(error))
+            raise
+        issued.append(response['token'])
+        return response
+
+    faults['prepare_save'] = apply_before_token
+    page.locator('#prepare').click()
+    expect(page.locator('#prepare')).to_be_enabled()
+    expect(page.locator('#confirmation')).to_be_hidden()
+    expect(page.locator('#exercises h2')).to_have_text(expected_order)
+    expect(page.locator('#saveStatus')).to_contain_text('다시 미리보기')
+    assert [call['name'] for call in calls[attempt_start:attempt_start + 3]] == [
+        'get_routine', 'prepare_save', 'get_routine',
+    ]
+    if change == 'remove':
+        assert errors and '케이블 로우' in errors[0]
+    else:
+        assert issued and not errors
+    page.locator('#commit').evaluate('button => button.click()')
+    saved(page)
+    merged = service.draft(PULL_KEY)
+    assert merged['revision'] == original['revision'] + 1
+    assert merged['data']['memo'] == original['data']['memo']
+    assert all(record_by_name(merged, name) == record_by_name(original, name) for name in PULL_ORDER)
+
+    page.locator('#prepare').click()
+    expect(page.locator('#confirmation')).to_be_visible()
+    page.locator('#commit').click()
+    expect(page.get_by_role('heading', name='저장 완료')).to_be_visible()
+    [commit] = [call for call in calls if call['name'] == 'commit_save']
+    assert commit['arguments']['token'] not in issued
+    assert set(service.store.latest(PULL_ORDER)) == {'풀업', '티바로우'}
+
+
+def test_preview_stays_hidden_when_post_prepare_routine_read_fails(hosted_routine, workout_browser):
+    service = hosted_routine
+    new_page, html, calls, faults = workout_browser
+    page = new_page(service)
+    enter_pull_draft(page, html)
+    card_for(page, '케이블 로우').get_by_role('checkbox').uncheck()
+    saved(page)
+
+    def fail_routine_read(_args):
+        raise RuntimeError('합성 루틴 재조회 실패')
+
+    def fail_read_after_prepare(args):
+        response = service.prepare(**args)
+        faults['get_routine'] = fail_routine_read
+        return response
+
+    faults['prepare_save'] = fail_read_after_prepare
+    page.locator('#prepare').click()
+    expect(page.locator('#resultDetail')).to_contain_text('합성 루틴 재조회 실패')
+    expect(page.locator('#confirmation')).to_be_hidden()
+    page.locator('#commit').evaluate('button => button.click()')
+    expect(page.locator('#memo')).to_have_value('합성 초안 메모')
+    page.locator('#prepare').click()
+    expect(page.locator('#confirmation')).to_be_visible()
+    assert not any(call['name'] == 'commit_save' for call in calls)
