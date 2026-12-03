@@ -21,8 +21,8 @@ INSTRUCTIONS = (
     'propose_routine_change로 제출해 lines와 warnings를 사용자에게 그대로 보여 준다. 사용자가 명시적으로 '
     '확인한 뒤에만 apply_routine_change를 호출한다. 같은 운동은 known_exercises의 이름을 글자 그대로 써야 '
     '지난 기록과 다음 목표가 이어진다. 기구를 추가할 때는 브랜드와 운동 이름이 있는 일반 종목 행을 보낸다. '
-    '자동 연결 여부는 서버의 lines와 warnings를 확인한다. 되돌리기는 list_routines(version=N)의 restore_routines가 있으면 '
-    '그 값을, 없으면 routines를 다시 제안한다.'
+    '자동 연결 여부는 서버의 lines와 warnings를 확인한다. 이전 버전으로 되돌릴 때는 list_routines(version=N)의 '
+    'restore_routines 전체를 변경 없이 다시 제안한다.'
 )
 
 
@@ -128,8 +128,8 @@ def register_routine_tools(server: FastMCP, service) -> None:
 
         결과: version(현재 버전), routines(표시 순서대로 루틴 배열), known_exercises(지금까지 기록한 종목 이름),
         history(최근 버전 목록, version 0은 기본 루틴), limits(입력 제한).
-        version을 주면 그 버전의 루틴을 돌려줍니다. 기구 추가 전 버전으로 되돌릴 때 restore_routines가
-        있으면 그 값을 제안에 사용하세요. 루틴을 바꾸기 전에 반드시 먼저 호출하세요.
+        version을 주면 그 버전의 루틴을 돌려줍니다. 이전 버전으로 되돌릴 때는 restore_routines 전체를
+        변경 없이 제안에 사용하세요. 루틴을 바꾸기 전에 반드시 먼저 호출하세요.
         """
         return _invoke(service.list_routines, version)
 

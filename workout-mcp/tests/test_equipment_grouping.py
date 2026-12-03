@@ -200,3 +200,32 @@ def test_unique_archived_equipment_id_is_reused(account, ambiguous_archive):
         commit(service, proposed)
         assert named_row(plan(service)[1], '하이로우')['equipment_options'][-1]['id'] == option
         assert service.progress(slot_id=slot, equipment_id=option)['exercise']['sessions'][0]['date'] == DAY
+
+
+@pytest.mark.parametrize('intent', ['add', 'restore', 'changed_restore'])
+def test_historical_layout_only_bypasses_grouping_for_explicit_restore(account, intent):
+    _, service = account
+    other = '너틸러스 하이로우'
+    set_legacy_rows(service, LIFE_ROW, other)
+    old_version = service.list_routines()['version']
+    routines, rows = plan(service)
+    rows.remove(named_row(rows, other))
+    commit(service, service.propose_routines(routines))
+    archived = service.list_routines(version=old_version)
+
+    if intent == 'add':
+        proposal = service.propose_routines(archived['routines'])
+        commit(service, proposal)
+        _, rows = plan(service)
+        assert all(row['name'] != other for row in rows)
+        assert {o['id'] for o in named_row(rows, LIFE_ROW)['equipment_options']} == {LIFE, NAUTILUS}
+    elif intent == 'restore':
+        proposal = service.propose_routines(archived['restore_routines'])
+        commit(service, proposal)
+        assert service.list_routines()['routines'] == archived['routines']
+    else:
+        request = archived['restore_routines']
+        request[0]['note'] = '복원 후 변경'
+        with pytest.raises(Blocked, match='복원'):
+            service.propose_routines(request)
+        assert service.list_routines()['version'] == old_version + 1

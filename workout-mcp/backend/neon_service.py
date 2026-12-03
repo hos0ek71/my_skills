@@ -127,8 +127,7 @@ class NeonWorkoutService(Service):
         }
         if version != current_version and public:
             restored = equipment.restore_fields(chosen, public)
-            if restored != chosen:
-                result['restore_routines'] = restored
+            result['restore_routines'] = [{**routine, 'restore_version': version} for routine in restored]
         return result
 
     def propose_routines(self, routines, note=''):
@@ -139,17 +138,19 @@ class NeonWorkoutService(Service):
         requested = routine_rules.validate(routines, before_grouping=True)
         history = self.store.routine_versions() if current_version else []
         lines = []
-        restored = None
-        if requested != old:
-            for snapshot in [defaults, *history]:
-                candidate = equipment.restore_fields(snapshot, old)
-                if requested == candidate:
-                    restored = candidate
-                    break
-        if requested == old:
+        if any('restore_version' in routine for routine in routines):
+            version = routines[0].get('restore_version')
+            if type(version) is not int or version < 0 or any(
+                type(routine.get('restore_version')) is not int or routine['restore_version'] != version
+                for routine in routines
+            ):
+                raise Blocked('루틴 복원에는 이전 버전 조회의 restore_routines 전체를 사용하세요.')
+            snapshot = self.store.routine_version(version) if version else defaults
+            new = equipment.restore_fields(snapshot, old)
+            if requested != new:
+                raise Blocked('루틴 복원 내용이 변경됐습니다. 이전 버전의 restore_routines를 다시 조회하세요.')
+        elif requested == old:
             new = requested
-        elif restored is not None:
-            new = restored
         else:
             try:
                 new, lines = equipment_grouping.group(equipment.preserve_fields(requested, old), old, history)
