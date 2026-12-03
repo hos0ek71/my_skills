@@ -1,7 +1,10 @@
 """Workout tools backed exclusively by the hosted app's PostgreSQL (Neon) database."""
 
+from datetime import date
+
 from . import progress as progress_rules
 from . import routines as routine_rules
+from .postgres_store import LastWorkoutLookupFailed
 from .service import Blocked, Service, goal, today
 
 
@@ -12,6 +15,36 @@ class NeonWorkoutService(Service):
     def __init__(self, store):
         super().__init__(None, None, draft_store=store)
         self.store = store
+
+    def open(self, routine=None):
+        day = date.fromisoformat(today())
+        configs = self.routines()
+        workout_ids = [rid for rid, config in configs.items() if config['exercises']]
+        dates = {}
+        lookup_failed = False
+        if workout_ids:
+            try:
+                dates = self.store.last_workout_dates(workout_ids, day)
+            except LastWorkoutLookupFailed:
+                lookup_failed = True
+
+        routines = []
+        for rid, config in configs.items():
+            last = dates.get(rid)
+            if not config['exercises']:
+                status = 'rest'
+            elif lookup_failed:
+                status = 'lookup_failed'
+            elif last is not None:
+                status = 'recorded'
+            else:
+                status = 'no_history'
+            routines.append({
+                'id': rid, 'label': config['label'], 'last_workout_status': status,
+                'last_workout_date': last.isoformat() if last is not None else None,
+                'days_since_last_workout': (day - last).days if last is not None else None,
+            })
+        return {'mode': self.mode, 'date': day.isoformat(), 'routines': routines, 'requested': routine}
 
     def routine(self, routine):
         config = self.routine_config(routine)
