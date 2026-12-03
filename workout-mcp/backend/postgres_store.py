@@ -15,6 +15,10 @@ from .workbook import Blocked
 STALE_ROUTINE = '루틴이 바뀌었습니다. 저장 미리보기를 다시 열어 주세요.'
 
 
+class LastWorkoutLookupFailed(Blocked):
+    """The routine list can still be used when only the date lookup fails."""
+
+
 def owner_for(issuer, subject):
     """Stable row owner for one account: hash of the token issuer and subject."""
     identity = json.dumps([issuer, subject], separators=(',', ':')).encode('utf-8')
@@ -138,6 +142,21 @@ class PostgresWorkoutStore:
         for name, day, record in rows:
             result.setdefault(name, []).append({'date': day.isoformat(), 'record': record})
         return result
+
+    def last_workout_dates(self, routine_ids, day):
+        owner = owner_key()
+        try:
+            with self.connect() as connection:
+                rows = connection.execute(
+                    'SELECT routine, MAX(workout_date) FROM workout_private_records '
+                    'WHERE owner=%s AND routine=ANY(%s) AND workout_date<=%s '
+                    "AND record->>'source' IS DISTINCT FROM 'drive-import' "
+                    'GROUP BY routine',
+                    (owner, routine_ids, day),
+                ).fetchall()
+        except psycopg.Error:
+            raise LastWorkoutLookupFailed('마지막 운동 날짜를 조회하지 못했습니다.') from None
+        return dict(rows)
 
     def prepare(self, payload, routine_version):
         owner = owner_key()

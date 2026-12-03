@@ -1,6 +1,7 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>운동 기록</title><style>
 :root{color-scheme:light dark;--bg:#fff;--card:#f6f7f8;--line:#dce0e4;--ink:#182027;--sub:#626a73;--accent:#176c52;--accenttext:#fff;--ok:#176c52;--ok-bg:#eaf6f0;--ok-line:#a7d8c0;--err:#b42318;--err-bg:#fdeceb;--err-line:#f2b1a9} @media(prefers-color-scheme:dark){:root{--bg:#181a1c;--card:#24272a;--line:#42484d;--ink:#f3f5f6;--sub:#b1bac2;--accent:#4caa86;--accenttext:#12251c;--ok:#4caa86;--ok-bg:#15281f;--ok-line:#2f6b51;--err:#f07a6e;--err-bg:#2d1917;--err-line:#7a3a33}} *{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink);margin:0}main{max-width:680px;margin:auto;padding:16px}h1{font-size:23px;margin:0 0 8px}h2{font-size:17px;margin:0}p{margin:4px 0}label,small{color:var(--sub)}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:10px 12px}button:disabled{opacity:.45;cursor:not-allowed}.primary{background:var(--accent);color:var(--accenttext);border:0;font-weight:650}.wide{width:100%}input,textarea,select{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px;font-size:16px}input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}.card{border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.row label{display:flex;align-items:center;gap:6px;white-space:nowrap}.history{background:var(--card);padding:12px;border-radius:10px;margin:10px 0}.set{display:grid;grid-template-columns:46px minmax(0,1fr) minmax(0,1fr) 36px;gap:7px;align-items:center;margin:7px 0}.set button{padding:8px 0}.muted{font-size:13px;color:var(--sub)}.status{font-size:13px;overflow-wrap:anywhere}.bar{background:var(--card);height:7px;border-radius:8px;overflow:hidden;margin:8px 0}.bar>div{background:var(--accent);height:100%;width:0}.warning{color:#b45309}@media(prefers-color-scheme:dark){.warning{color:#f5b75c}}fieldset{border:0;margin:0;padding:0;min-width:0}textarea{min-height:76px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);padding:12px;border-radius:8px} [hidden]{display:none!important}.choices{display:grid;gap:8px;grid-template-columns:1fr 1fr}.choices button{text-align:left;min-height:48px}.actions{display:grid;gap:8px}.unit{font-size:12px;color:var(--sub)}.hint{font-size:13px;color:var(--sub);margin:2px 0 0}.result{border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:12px;background:var(--card)}.result.ok{border-color:var(--ok-line);background:var(--ok-bg)}.result.error{border-color:var(--err-line);background:var(--err-bg)}.result-head{display:flex;gap:10px;align-items:flex-start}.result-icon{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;background:var(--sub)}.result.ok .result-icon{background:var(--ok)}.result.error .result-icon{background:var(--err)}.result h3{font-size:16px;margin:2px 0}#resultDetail{white-space:pre-line;margin:2px 0}.result ul{margin:10px 0 2px;padding-left:20px}.result li{margin:3px 0}.result .actions{margin-top:12px}.card.invalid{border-color:var(--err);box-shadow:0 0 0 2px var(--err-line)}#confirmedSummary{white-space:pre-line;background:var(--card);padding:12px;border-radius:8px}
 .badge{display:inline-block;font-size:12px;font-weight:650;border-radius:999px;padding:3px 9px;border:1px solid var(--line);color:var(--sub);background:var(--card);white-space:nowrap}.badge.ok{color:var(--ok);border-color:var(--ok-line);background:var(--ok-bg)}.badge.bad{color:var(--err);border-color:var(--err-line);background:var(--err-bg)}.badge.warn{color:#b45309;border-color:#f3c98f;background:#fff6e5}.badge.info{color:#1d4ed8;border-color:#b9cbf5;background:#eef3ff}@media(prefers-color-scheme:dark){.badge.warn{color:#f5b75c;border-color:#7a5520;background:#2b2113}.badge.info{color:#9db7ff;border-color:#34477a;background:#182033}}.progress{border-top:1px dashed var(--line);margin:10px 0 8px;padding-top:10px}.prow-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spark{flex:none}.spark polyline{fill:none;stroke:var(--accent);stroke-width:1.6}.spark circle{fill:var(--accent)}.chip{display:inline-block;font-size:12px;border-radius:6px;padding:2px 7px;background:var(--card);margin-top:4px}.prow{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;margin:6px 0}.prow p{margin:2px 0 0}.prow-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}h3.group{font-size:14px;color:var(--sub);margin:18px 0 4px}.chart{display:block;width:100%;height:auto;max-height:230px;margin:8px 0}.chart .grid{stroke:var(--line)}.chart .axis{fill:var(--sub);font-size:10px}.chart .trend{stroke:var(--accent);stroke-width:2}.chart .pt{fill:var(--accent)}.chart .pt.off{fill:var(--bg);stroke:var(--sub)}.chart .boundary{stroke:var(--sub);stroke-dasharray:3 3}.chart .mark{fill:var(--ok);font-size:11px}.stats{display:grid;gap:6px;margin:10px 0}.stats div{display:flex;justify-content:space-between;gap:12px;font-size:14px}.stats span{text-align:right}table.sessions{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}table.sessions th,table.sessions td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}#openProgress{margin-top:12px}
+.choices button:has(.choice-history){min-width:0;overflow-wrap:anywhere}.choice-history,.choice-history time{display:block}
 </style></head><body><main><h1>운동 기록</h1><p id="mode" class="muted">앱 연결 중</p><p id="status" role="status" class="status"></p><section id="selector"><h2>오늘은 어떤 운동을 할까?</h2><div class="choices" id="choices"></div><button id="openProgress" class="wide" hidden>📈 진행 상황 보기</button></section><section id="session" hidden><div class="row"><h2 id="routineTitle"></h2><button id="back">루틴 선택</button></div><label for="date">운동 날짜</label><input type="date" id="date"><p class="muted" id="note"></p><p class="muted" id="focus"></p><div class="row"><b>운동 진행률</b><span id="progress"></span></div><div class="bar"><div id="bar"></div></div><p id="sourceStatus" class="muted"></p><fieldset id="editor"><p id="retainedRecords" class="muted" role="status" hidden></p><div id="exercises"></div><div class="card" id="memoCard"><label for="memo">운동 메모</label><textarea id="memo" placeholder="자극, 자세, 다음 목표"></textarea></div></fieldset><div class="card"><h2>저장 미리보기</h2><pre id="preview"></pre><p class="muted">완료 체크한 종목의 활성 세트만 최종 저장합니다.</p><p id="draftStatus" class="status" role="status"></p><div class="actions"><button id="retryDraft" class="wide" hidden>임시 저장 다시 시도</button><button class="primary wide" id="prepare">저장 검증 및 미리보기</button><p id="saveHint" class="hint" hidden></p><div id="confirmation" hidden><p id="confirmedSummary"></p><button class="primary wide" id="commit">확인 · 원본 저장</button></div><button id="copy" class="wide">임시 기록 복사</button><textarea id="backup" hidden readonly aria-label="복사할 임시 기록"></textarea></div><p id="saveStatus" class="status" role="status"></p><div id="result" class="result" role="status" aria-live="polite" hidden><div class="result-head"><span id="resultIcon" class="result-icon" aria-hidden="true"></span><div><h3 id="resultTitle"></h3><p id="resultDetail" class="muted"></p></div></div><ul id="resultList"></ul><div id="resultActions" class="actions"></div></div></div></section>
 <section id="progressView" hidden><div class="row"><h2>진행 상황</h2><button id="progressBack">루틴 선택</button></div><p class="muted">같은 중량에서 목표 세트 총 반복수로 판단합니다. 증량 직후 반복이 줄어드는 것은 감소로 보지 않습니다. 판정 기준값은 앱 기본값입니다.</p><div id="progressList"></div><div id="progressDetail" hidden></div></section>
 </main>
@@ -11,7 +12,24 @@ const hostTarget = () => hostOrigin && hostOrigin !== 'null' ? hostOrigin : '*';
 function rpc(method,params){return new Promise((resolve,reject)=>{const id=++rpcId;const timeout=setTimeout(()=>{pending.delete(id);reject(Error('MCP 응답 시간 초과'))},45000);pending.set(id,{resolve,reject,timeout});window.parent.postMessage({jsonrpc:'2.0',id,method,params},hostTarget())})}
 function notify(method,params){window.parent.postMessage({jsonrpc:'2.0',method,params},hostTarget())}
 function unpack(response){if(response?.isError)throw Error(response.content?.[0]?.text||'도구 오류');const d=response?.structuredContent;if(!d)throw Error('도구 결과 없음');const result=d.result??d;if(result.state==='error')throw Error(result.error);return result}
-async function call(name,args={}){let r;if(embedded){await initPromise;r=await rpc('tools/call',{name,arguments:args})}else{const web=window.workoutWeb;const headers={'Content-Type':'application/json'};if(web){const t=await web.token();if(t)headers.Authorization='Bearer '+t}const response=await fetch(web?.endpoint||'/tool',{method:'POST',headers,body:JSON.stringify({name,arguments:args})});if(response.status===401){web?.unauthorized?.();throw Error('로그인이 필요합니다. 다시 로그인해 주세요.')}if(!response.ok)throw Error(`요청 실패 (${response.status})`);r=await response.json()}return unpack(r)}
+async function call(name,args={},isCurrent=()=>true) {
+  if (embedded) {
+    await initPromise;
+    return unpack(await rpc('tools/call',{name,arguments:args}));
+  }
+  const web=window.workoutWeb;
+  const headers={'Content-Type':'application/json'};
+  const sessionToken=await web?.token();
+  if (sessionToken) headers.Authorization='Bearer '+sessionToken;
+  if (!isCurrent()) return;
+  const response=await fetch(web?.endpoint||'/tool',{method:'POST',headers,body:JSON.stringify({name,arguments:args})});
+  if (response.status===401) {
+    if (isCurrent()) web?.unauthorized?.();
+    throw Error('로그인이 필요합니다. 다시 로그인해 주세요.');
+  }
+  if (!response.ok) throw Error(`요청 실패 (${response.status})`);
+  return unpack(await response.json());
+}
 window.addEventListener('message', e => {
   if (!embedded || e.source !== window.parent || e.data?.jsonrpc !== '2.0'
       || (hostOrigin !== undefined && e.origin !== hostOrigin)) return;
@@ -28,10 +46,10 @@ window.addEventListener('message', e => {
       if (m.id === 1) hostOrigin = e.origin;
       p.resolve(m.result);
     }
-  } else if (hostOrigin !== undefined && m.method === 'ui/notifications/tool-result') {
+  } else if (!initial && hostOrigin !== undefined && m.method === 'ui/notifications/tool-result') {
     try {
       const d = unpack(m.params);
-      if (Array.isArray(d.routines) && !initial) { initial = d; showChoices(d); }
+      if (Array.isArray(d.routines)) applyChoices(d);
     } catch (_) { status('도구 결과를 읽지 못했습니다.', true); }
   }
 });
@@ -340,8 +358,7 @@ $('progressBack').onclick=()=>{
   $('progressView').hidden=true;
   $('progressList').replaceChildren();
   $('progressDetail').replaceChildren();
-  $('selector').hidden=false;
-  status('운동을 선택하세요');
+  returnToChoices();
 };
 
 function renderRetainedRecords() {
@@ -350,7 +367,80 @@ function renderRetainedRecords() {
   $('retainedRecords').textContent=names.length
     ? `보존 종목: ${names.join(', ')} · 현재 루틴의 저장 대상에서 제외됩니다. 임시 기록 복사에서 입력값을 확인할 수 있습니다.` : '';
 }
-async function showChoices(d){const neon=d.mode==='neon-demo';$('openProgress').hidden=!neon;$('commit').textContent=neon?'확인 · 운동 기록 저장':'확인 · 원본 저장';$('mode').textContent=neon?'내 운동 기록 · 로그인한 계정 전용':d.mode==='drive'?'Google Drive 연결 모드':'테스트 모드 · 실제 원본 수정 없음';$('choices').replaceChildren();for(const r of d.routines){const b=make('button',r.label);b.onclick=()=>select(r.id);$('choices').append(b)}status('운동을 선택하세요');if(d.requested&&d.routines.some(r=>r.id===d.requested))await select(d.requested)}
+let choicesRequest=0;
+let startedChoices=false;
+function showChoices(d) {
+  const neon=d.mode==='neon-demo';
+  $('openProgress').hidden=!neon;
+  $('commit').textContent=neon?'확인 · 운동 기록 저장':'확인 · 원본 저장';
+  $('mode').textContent=neon?'내 운동 기록 · 로그인한 계정 전용':d.mode==='drive'?'Google Drive 연결 모드':'테스트 모드 · 실제 원본 수정 없음';
+  const buttons=d.routines.map(r=>{
+    const button=make('button',r.label);
+    button.disabled=busy;
+    button.onclick=()=>select(r.id);
+    const history=make('small',undefined,'choice-history');
+    if (r.last_workout_status==='recorded') {
+      const days=r.days_since_last_workout;
+      const time=make('time',`마지막 운동: ${r.last_workout_date}`);
+      time.dateTime=r.last_workout_date;
+      history.append(days===0?'오늘':days===1?'어제':`${days}일 전`,time);
+    } else if (r.last_workout_status==='no_history') {
+      history.textContent='기록 없음';
+    } else if (r.last_workout_status==='lookup_failed') {
+      history.textContent='조회 실패';
+    }
+    if (neon && history.hasChildNodes()) button.append(history);
+    return button;
+  });
+  $('choices').replaceChildren(...buttons);
+  status('운동을 선택하세요');
+}
+
+function applyChoices(d) {
+  const first=!initial;
+  initial=d;
+  showChoices(d);
+  if (first && d.requested && d.routines.some(r=>r.id===d.requested)) void select(d.requested);
+}
+
+function setChoiceHistoryText(text) {
+  $('choices').querySelectorAll('.choice-history').forEach(history=>{history.textContent=text;});
+}
+
+async function refreshChoices() {
+  const request=++choicesRequest;
+  const isCurrent=()=>request===choicesRequest && !$('selector').hidden && !document.body.classList.contains('signed-out');
+  if (!isCurrent()) return;
+  setChoiceHistoryText('');
+  try {
+    const choices=await call('open_workout',{},isCurrent);
+    if (!isCurrent()) return;
+    if (!Array.isArray(choices?.routines)) throw Error('루틴 목록을 읽지 못했습니다.');
+    applyChoices(choices);
+  } catch (error) {
+    if (!isCurrent()) return;
+    if (initial) setChoiceHistoryText('조회 실패');
+    else status(error.message,true);
+  }
+}
+
+function returnToChoices() {
+  $('selector').hidden=false;
+  if (initial?.mode==='neon-demo') {
+    status('운동을 선택하세요');
+    void refreshChoices();
+  }
+}
+
+window.workoutWeb?.setSessionVisibilityListener(visible=>{
+  if (!visible) {
+    choicesRequest++;
+    setChoiceHistoryText('');
+  } else if (startedChoices && !$('selector').hidden) {
+    void refreshChoices();
+  }
+});
+
 function lockEditor(locked) {
   $('editor').disabled=locked;
   $('date').disabled=locked;
@@ -365,7 +455,7 @@ async function select(routine,date) {
   try {
     await flush();
     const nextPlan=await call('get_routine',{routine});
-    const day=date||initial?.date||nextPlan.date;
+    const day=date||(initial?.mode==='neon-demo'?nextPlan.date:initial?.date||nextPlan.date);
     const id=draftKey(routine,day);
     const draft=await call('get_draft',{id});
     if (draft.id!==id || nextPlan.routine!==routine) throw Error('요청한 루틴 또는 날짜와 응답이 일치하지 않습니다.');
@@ -425,9 +515,9 @@ $('back').onclick=async () => {
     await flush();
     generation++;
     $('session').hidden=true;
-    $('selector').hidden=false;
     store=null;
     token=null;
+    returnToChoices();
   } catch (error) {
     status(error.message,true);
   } finally {
@@ -512,5 +602,10 @@ async function commitSave(){
 $('prepare').onclick=prepareSave;
 $('commit').onclick=commitSave;
 $('copy').onclick=async()=>{const t=textSummary(true);try{await navigator.clipboard.writeText(t);status('임시 기록 복사됨')}catch{ $('backup').hidden=false;$('backup').value=t;$('backup').select();status('아래 텍스트를 직접 복사하세요')}};
-if(embedded){initPromise=rpc('ui/initialize',{appInfo:{name:'workout-widget',version:'0.1.0'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(()=>{notify('ui/notifications/initialized',{});if(!initial)status('루틴 정보 대기 중')}).catch(e=>{status(e.message,true);throw e});if(window.ResizeObserver)new ResizeObserver(()=>{if(hostOrigin!==undefined)notify('ui/notifications/size-changed',{height:document.documentElement.scrollHeight})}).observe(document.body)}else{(window.workoutWeb?.ready||Promise.resolve()).then(()=>call('open_workout')).then(d=>{initial=d;showChoices(d)}).catch(e=>status(e.message,true))}
+if(embedded){initPromise=rpc('ui/initialize',{appInfo:{name:'workout-widget',version:'0.1.0'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(()=>{notify('ui/notifications/initialized',{});if(!initial)status('루틴 정보 대기 중')}).catch(e=>{status(e.message,true);throw e});if(window.ResizeObserver)new ResizeObserver(()=>{if(hostOrigin!==undefined)notify('ui/notifications/size-changed',{height:document.documentElement.scrollHeight})}).observe(document.body)}else{
+  (window.workoutWeb?.ready||Promise.resolve()).then(()=>{
+    startedChoices=true;
+    void refreshChoices();
+  });
+}
 </script></body></html>
