@@ -5,20 +5,9 @@ import re
 from .workbook import Blocked
 
 UNSPECIFIED = 'unspecified'
-FIELDS = ('slot_id', 'legacy_name', 'equipment_options', 'default_equipment_id')
+FIELDS = ('slot_id', 'legacy_name', 'equipment_options', 'default_equipment_id', 'display_name')
 READ_ONLY = '기구 운동 기록을 읽기 전용으로 열었습니다. 잠시 후 다시 시도하세요.'
 REFRESH_DRAFT = '기구 선택이 바뀌었거나 이전 편집 화면입니다. 임시 기록을 다시 열어 주세요.'
-HIGH_ROW = {
-    'routine': 'PULL B',
-    'name': '하이로우',
-    'slot_id': 'pull-b-high-row',
-    'legacy_name': '하이로우',
-    'default_equipment_id': 'life-fitness',
-    'equipment_options': [
-        {'id': 'life-fitness', 'label': '라이프 피트니스 (Life Fitness)'},
-        {'id': 'nautilus', 'label': '너틸러스 (Nautilus)'},
-    ],
-}
 
 
 def fields(exercise):
@@ -52,6 +41,8 @@ def validate(exercise, text):
     if len(ids) != len(options) or len({option['label'] for option in options}) != len(options):
         raise Blocked('기구 ID와 이름은 슬롯 안에서 중복될 수 없습니다.')
     result = {'slot_id': slot, 'legacy_name': anchor, 'equipment_options': options}
+    if 'display_name' in exercise:
+        result['display_name'] = text(exercise['display_name'], '운동 표시 이름', 40)
     default = exercise.get('default_equipment_id')
     if default is not None:
         if identity(default) not in ids:
@@ -73,9 +64,13 @@ def preserve_fields(incoming, previous):
         routine_id = ' '.join(routine['id'].split())
         existing = {e['name']: fields(e) for e in by_routine.get(routine_id, {}).get('exercises', [])}
         exercises = []
+        seen = set()
         for exercise in routine['exercises']:
-            if isinstance(exercise, dict) and isinstance(exercise.get('name'), str) and not fields(exercise):
-                exercise = {**exercise, **existing.get(' '.join(exercise['name'].split()), {})}
+            if isinstance(exercise, dict) and isinstance(exercise.get('name'), str):
+                name = ' '.join(exercise['name'].split())
+                if name not in seen and not fields(exercise):
+                    exercise = {**exercise, **existing.get(name, {})}
+                seen.add(name)
             exercises.append(exercise)
         result.append({**routine, 'exercises': exercises})
     return result

@@ -1,6 +1,6 @@
 """Workout tools backed exclusively by the hosted app's PostgreSQL (Neon) database."""
 
-from . import equipment, progress as progress_rules
+from . import equipment, equipment_grouping, progress as progress_rules
 from . import routines as routine_rules
 from .service import Blocked, Service, goal, today
 
@@ -67,7 +67,10 @@ class NeonWorkoutService(Service):
                     or not isinstance(option, str) or option not in options):
                 raise Blocked(f"{record['name']}: 최신 루틴에서 허용한 기구를 선택하세요.")
             record.update(slot_id=slot['slot_id'], equipment_id=option, equipment_label=options[option])
-            record['text'] = f"{record['name']} · {options[option]}\n" + record['text'].split('\n', 1)[1]
+            if 'display_name' in slot:
+                record['display_name'] = slot['display_name']
+            display = record.get('display_name', record['name'])
+            record['text'] = f"{display} · {options[option]}\n" + record['text'].split('\n', 1)[1]
         return normal
 
     def prepare(self, payload):
@@ -120,7 +123,7 @@ class NeonWorkoutService(Service):
         result = {
             'version': version, 'current_version': current_version, 'routines': chosen,
             'known_exercises': self.store.exercise_names(), 'history': self.store.routine_history(),
-            'limits': routine_rules.LIMITS, 'equipment_presets': [equipment.HIGH_ROW],
+            'limits': routine_rules.LIMITS, 'equipment_presets': [equipment_grouping.high_row_preset()],
         }
         if version != current_version and public:
             restored = equipment.restore_fields(chosen, public)
@@ -131,19 +134,41 @@ class NeonWorkoutService(Service):
     def propose_routines(self, routines, note=''):
         note = ' '.join(str(note or '').split())[:200]
         current_version, public = self.store.current_routines()
-        old = public if public is not None else routine_rules.to_public(routine_rules.default_internal())
-        new = routine_rules.validate(equipment.preserve_fields(routines, old))
+        defaults = routine_rules.to_public(routine_rules.default_internal())
+        old = public if public is not None else defaults
+        requested = routine_rules.validate(routines, before_grouping=True)
+        history = self.store.routine_versions() if current_version else []
+        lines = []
+        restored = None
+        if requested != old:
+            for snapshot in [defaults, *history]:
+                candidate = equipment.restore_fields(snapshot, old)
+                if requested == candidate:
+                    restored = candidate
+                    break
+        if requested == old:
+            new = requested
+        elif restored is not None:
+            new = restored
+        else:
+            try:
+                new, lines = equipment_grouping.group(equipment.preserve_fields(requested, old), old, history)
+            except equipment_grouping.GroupingConflict as error:
+                return {'state': 'error', 'error': str(error), 'lines': [], 'warnings': [str(error)]}
+        new = routine_rules.validate(new)
         configured = {e['slot_id']: (r['id'], e['legacy_name']) for r in new for e in r['exercises'] if 'slot_id' in e}
         if configured:
-            for historical in self.store.routine_versions():
+            for historical in history:
                 for routine in historical:
                     for exercise in routine['exercises']:
                         slot = exercise.get('slot_id')
                         if slot in configured and configured[slot] != (routine['id'], exercise['legacy_name']):
                             raise Blocked('기존 기구 슬롯의 루틴 ID와 미지정 이력 이름은 바꿀 수 없습니다.')
         summary = routine_rules.summarize(old, new, self.store.exercise_names())
+        summary['lines'] = lines + summary['lines']
         if old == new:
-            return {'state': 'unchanged', 'message': '지금 루틴과 같습니다.', 'version': current_version}
+            return {'state': 'unchanged', 'message': '지금 루틴과 같습니다.', 'version': current_version,
+                    **({'lines': lines, 'warnings': []} if lines else {})}
         token = self.store.propose_routines(current_version, new, note, summary)
         return {'state': 'proposed', 'token': token, 'base_version': current_version, 'note': note,
                 'routines': new, **summary,
@@ -189,6 +214,7 @@ class NeonWorkoutService(Service):
             equipped = self.store.equipment_history([slot['slot_id'] for _, _, _, slot in slots])
             overview['equipment_slots'] = [{
                 'routine': routine, 'name': name, 'slot_id': slot['slot_id'],
+                **({'display_name': slot['display_name']} if 'display_name' in slot else {}),
                 'options': [{**option, 'progress': progress_rules.analyze(
                     name, equipped.get((slot['slot_id'], option['id']), []), *target, day,
                 )} for option in slot['equipment_options']],
@@ -217,6 +243,7 @@ class NeonWorkoutService(Service):
                     day = today()
                     details = progress_rules.analyze(exercise['name'], records, exercise['sets'],
                         exercise['reps_min'], exercise['reps_max'], day, detail=True)
-                    return {'date': day, 'exercise': {**details, 'slot_id': slot_id, 'equipment_id': option_id,
+                    display = {'display_name': exercise['display_name']} if 'display_name' in exercise else {}
+                    return {'date': day, 'exercise': {**details, **display, 'slot_id': slot_id, 'equipment_id': option_id,
                                                        'equipment_label': label, 'archived': index > 0}}
         raise Blocked('이 계정의 루틴 이력에서 슬롯과 기구를 찾지 못했습니다.')

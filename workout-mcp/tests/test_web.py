@@ -279,15 +279,18 @@ class SharedAccountTest(unittest.TestCase):
 
                     async with chatgpt(transport, subject) as session:
                         listed = (await session.call_tool('list_routines', {})).structuredContent
-                        preset = dict(listed['equipment_presets'][0])
-                        routine_id, exercise_name = preset.pop('routine'), preset.pop('name')
+                        routine_id, exercise_name = 'PULL B', '하이로우'
                         configured = next(r for r in listed['routines'] if r['id'] == routine_id)
                         entry = next(e for e in configured['exercises'] if e['name'] == exercise_name)
-                        entry.update(preset)
+                        configured['exercises'].append({**entry, 'name': '라이프 피트니스 하이로우'})
                         proposed = await session.call_tool('propose_routine_change', {'routines': listed['routines']})
+                        self.assertEqual(proposed.structuredContent['state'], 'proposed')
+                        self.assertTrue(any('라이프 피트니스' in line for line in proposed.structuredContent['lines']))
                         await session.call_tool('apply_routine_change', {'token': proposed.structuredContent['token']})
 
-                        slot, option = preset['slot_id'], preset['default_equipment_id']
+                        configured = next(r for r in proposed.structuredContent['routines'] if r['id'] == routine_id)
+                        grouped = next(e for e in configured['exercises'] if e['name'] == exercise_name)
+                        slot, option = grouped['slot_id'], grouped['default_equipment_id']
                         workout_date = '2026-11-29'
                         key = f'v1:{routine_id}:{workout_date}'
                         selection = uuid4().hex

@@ -732,6 +732,7 @@ def test_equipment_drafts_switch_and_restore(hosted_routine, workout_browser, wi
     faults['save_draft'] = lose_applied_response
     equipment.select_option(LIFE)
     expect(weight).to_have_value('35')
+
     expect(weight).to_have_attribute('id', original_id)
     expect(card.get_by_role('checkbox')).to_be_checked()
     expect(page.locator('#retryDraft')).to_be_visible()
@@ -764,3 +765,51 @@ def test_equipment_drafts_switch_and_restore(hosted_routine, workout_browser, wi
     expect(page.locator('#progressDetail')).to_contain_text('라이프 피트니스')
     page.get_by_role('button',name='← 운동 기록').click()
     expect(weight).to_have_value('35')
+
+
+@pytest.mark.parametrize('width', [393, 1280])
+def test_grouped_legacy_name_uses_display_label_and_preserves_draft(hosted_routine, workout_browser, width):
+    from test_equipment_grouping import LIFE_ROW, plan, set_legacy_rows
+
+    service = hosted_routine
+    key = f'v1:PULL B:{DAY}'
+    set_legacy_rows(service, LIFE_ROW)
+    service.save_draft(key, 0, {'routine': 'PULL B', 'date': DAY, 'memo': '', 'records': [{
+        'name': LIFE_ROW, 'done': True, 'sets': [
+            {'id': 'legacy-set', 'weight': '77', 'reps': '9', 'unit': 'kg', 'active': True},
+        ],
+    }]})
+    routines, rows = plan(service)
+    original = next(row for row in rows if row['name'] == LIFE_ROW)
+    rows.append({**original, 'name': 'Nautilus High Row'})
+    proposal = service.propose_routines(routines)
+    assert proposal['state'] == 'proposed'
+    service.apply_routines(proposal['token'])
+    new_page, html, calls, _ = workout_browser
+    page = new_page(service, width)
+    page.set_content(html)
+    page.get_by_role('button', name='등 B · PULL B').click()
+    card = card_for(page, '하이로우')
+    expect(card).to_have_count(1)
+    expect(page.get_by_role('heading', name=LIFE_ROW, exact=True)).to_have_count(0)
+    expect(card.get_by_label('하이로우 기구', exact=True).locator('option')).to_have_count(2)
+    saved(page)
+    draft = service.draft(key)['data']
+    archived = next(row for row in draft['records'] if row['name'] == LIFE_ROW)
+    assert archived['unassigned']['sets'][0]['id'] == 'legacy-set'
+    weight = card.get_by_label('하이로우 1세트 중량', exact=True)
+    expect(weight).to_have_value('')
+    expect(card.get_by_role('checkbox')).not_to_be_checked()
+    card.get_by_label('하이로우 기구', exact=True).select_option('nautilus')
+    weight.fill('25')
+    card.get_by_label('하이로우 1세트 반복수', exact=True).fill('10')
+    card.get_by_role('button', name='3세트 삭제').click()
+    card.get_by_role('button', name='2세트 삭제').click()
+    card.get_by_role('checkbox').check()
+    page.locator('#prepare').click()
+    expect(page.locator('#confirmedSummary')).to_contain_text('하이로우 · 너틸러스')
+    expect(page.locator('#confirmedSummary')).not_to_contain_text(LIFE_ROW)
+    sent = next(call for call in reversed(calls) if call['name'] == 'prepare_save')
+    assert sent['arguments']['payload']['records'][0]['name'] == LIFE_ROW
+    page.locator('#commit').click()
+    expect(page.locator('#resultList')).to_contain_text('하이로우 · 너틸러스')

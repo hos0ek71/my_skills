@@ -70,7 +70,7 @@ def _number(value, field, low, high):
     return int(value)
 
 
-def validate(routines):
+def validate(routines, *, before_grouping=False):
     """Return the routines in canonical public form, or raise Blocked naming the first problem."""
     if not isinstance(routines, list) or not routines:
         raise Blocked('routines: 루틴 목록 전체(배열)를 보내 주세요.')
@@ -88,14 +88,15 @@ def validate(routines):
         body = _text(routine.get('body'), f'{rid} body', LIMITS['name_length'], default=label)
         note = _text(routine.get('note'), f'{rid} note', LIMITS['note_length'], required=False)
         exercises = routine.get('exercises') or []
-        if not isinstance(exercises, list) or len(exercises) > LIMITS['exercises_per_routine']:
-            raise Blocked(f"{rid}: 종목은 {LIMITS['exercises_per_routine']}개까지 넣을 수 있습니다.")
+        limit = LIMITS['exercises_per_routine'] * (2 if before_grouping else 1)
+        if not isinstance(exercises, list) or len(exercises) > limit:
+            raise Blocked(f'{rid}: 종목은 {limit}개까지 넣을 수 있습니다.')
         names, items = set(), []
         for exercise in exercises:
             if not isinstance(exercise, dict):
                 raise Blocked(f'{rid}: 종목은 객체여야 합니다.')
             name = _text(exercise.get('name'), f'{rid} 종목 이름', LIMITS['name_length'])
-            if name in names:
+            if name in names and not before_grouping:
                 raise Blocked(f'{rid}: {name} 종목이 중복됩니다.')
             names.add(name)
             sets = _number(exercise.get('sets'), f'{rid} {name} sets', *LIMITS['sets'])
