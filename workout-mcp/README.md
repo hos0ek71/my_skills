@@ -255,11 +255,20 @@ Clerk의 Invite-only 설정에서 다른 사용자를 추가할 때는 대시보
 | --- | --- | --- |
 | `workout_private_drafts` | owner, id | 초안 JSON, revision |
 | `workout_private_records` | owner, workout_date, exercise | 확정 기록(routine, memo, record JSONB) |
+| `workout_private_equipment_records` | owner, workout_date, slot_id, equipment_id | 기구가 지정된 확정 기록과 확정 시각. 기존 행은 기존 테이블에 보존한다. |
 | `workout_private_confirmations` | owner, token | 저장 확인 토큰, 미리보기, 결과 |
 | `workout_private_routines` | owner, version | 적용된 루틴 전체(JSONB), 메모. 행이 없으면 기본 루틴(버전 0) |
 | `workout_private_routine_proposals` | owner, token | 루틴 변경 제안, 기준 버전, 변경 요약, 적용 버전 |
 
 `record`는 `name`, `text`, `weight`(세트별로 다르면 `null`), `weights`(세트별 중량), `reps`, `unit`, `bodyweight`를 가진다. 이관한 기록은 `source: "drive-import"`, `source_cell`도 가진다. `owner`는 `sha256(JSON[발급자, 사용자 ID])`다.
+
+### 기구별 운동
+
+`list_routines`의 `equipment_presets`에 PULL B 하이로우의 라이프 피트니스와 너틸러스 구성 예시가 있다. 현재 계정의 정확한 하이로우 슬롯에 옵션을 붙인 전체 루틴을 제안하고 확인한 뒤 적용한다. 기존 버전·세트·반복·휴식은 보존한다. 이전 버전 조회 중 `restore_routines`가 반환되면 그 값을 다시 제안해 기구 추가 전 구성으로 돌아갈 수 있다.
+
+카드에서 기구를 바꾸면 해당 기구의 초안, 최근값과 목표를 표시한다. 동일 날짜의 두 기구는 슬롯별로 별도의 미리보기를 통해 저장한다. `get_progress(slot_id="pull-b-high-row", equipment_id="life-fitness")`는 기구 이력 상세를, `equipment_id="unspecified"`는 같은 슬롯의 기구 미지정 과거 이력을 읽는다.
+
+되돌리기 호환 빌드는 `WORKOUT_EQUIPMENT_READ_ONLY=yes`로 기구 슬롯의 초안·확정 및 옵션 변경 쓰기를 차단한다. 일반 운동, 이미 완료된 토큰의 재조회와 보관된 기구 이력은 계속 사용할 수 있다. 운영에서 새 테이블 적용과 계정별 옵션 활성화는 별도 승인을 받는다. [승인 명세와 구 런타임 제한](../docs/tasks/workout-equipment-variants.md#배포롤백과-확정-결정)
 
 ### Drive 기록 이관 (`scripts/import_drive.py`)
 

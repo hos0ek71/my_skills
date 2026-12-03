@@ -19,7 +19,7 @@ from backend.web import SessionTokenVerifier, add_web_routes, publishable_key_fo
 
 
 def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=None,
-               session_verifier=None, publishable_key=None, session_audience=None):
+               session_verifier=None, publishable_key=None, session_audience=None, equipment_read_only=False):
     resource = urlsplit(resource_url)
     if (resource.scheme != 'https' or not resource.hostname or resource.path != '/mcp'
             or resource.username or resource.query or resource.fragment):
@@ -37,7 +37,7 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
         token_verifier = token_verifier or OAuthTokenVerifier(issuer, resource_url, keys)
         # The web app's Clerk session tokens: same issuer and keys, issued to this origin only.
         session_verifier = session_verifier or SessionTokenVerifier(issuer, [origin], keys, audience=session_audience)
-    store = PostgresWorkoutStore(dsn)
+    store = PostgresWorkoutStore(dsn, equipment_read_only=equipment_read_only)
     service = NeonWorkoutService(store)
     required_scopes = ['profile']
     mcp = create_server(
@@ -92,6 +92,7 @@ def from_environment():
             issuer=issuer, resource_url=resource, jwks_url=os.getenv('WORKOUT_OAUTH_JWKS_URL'),
             publishable_key=os.getenv('WORKOUT_CLERK_PUBLISHABLE_KEY'),
             session_audience=os.getenv('WORKOUT_CLERK_SESSION_AUDIENCE') or None,
+            equipment_read_only=os.getenv('WORKOUT_EQUIPMENT_READ_ONLY') == 'yes',
         )
 
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

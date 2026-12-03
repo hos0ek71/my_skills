@@ -693,3 +693,74 @@ def test_preview_stays_hidden_when_post_prepare_routine_read_fails(hosted_routin
     page.locator('#prepare').click()
     expect(page.locator('#confirmation')).to_be_visible()
     assert not any(call['name'] == 'commit_save' for call in calls)
+
+
+@pytest.mark.parametrize('width', [393, 1280])
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_equipment_drafts_switch_and_restore(hosted_routine, workout_browser, width, theme):
+    from test_equipment import apply_options, LIFE, NAUTILUS
+
+    service = hosted_routine
+    apply_options(service)
+    new_page, html, calls, faults = workout_browser
+    page = new_page(service, width)
+    page.emulate_media(color_scheme=theme)
+    page.set_content(html)
+    page.get_by_role('button', name='등 B · PULL B').click()
+    card = card_for(page, '하이로우')
+    equipment = card.get_by_label('하이로우 기구', exact=True)
+    weight = card.get_by_label('하이로우 1세트 중량', exact=True)
+    expect(equipment).to_have_value(LIFE, timeout=3000)
+    expect(card.get_by_text('최근 기록 없음')).to_be_visible()
+    weight.fill('35')
+    original_id = weight.get_attribute('id')
+    card.get_by_label('하이로우 1세트 반복수', exact=True).fill('9')
+    card.get_by_role('button', name='3세트 삭제').click()
+    card.get_by_role('button', name='2세트 삭제').click()
+    card.get_by_role('checkbox').check()
+    page.locator('#prepare').click()
+    expect(page.locator('#confirmation')).to_be_visible()
+    equipment.select_option(NAUTILUS)
+    expect(page.locator('#confirmation')).to_be_hidden()
+    expect(weight).to_have_value('')
+    weight.fill('22')
+
+    def lose_applied_response(arguments):
+        service.save_draft(**arguments)
+        raise RuntimeError('합성 응답 유실')
+
+    faults['save_draft'] = lose_applied_response
+    equipment.select_option(LIFE)
+    expect(weight).to_have_value('35')
+    expect(weight).to_have_attribute('id', original_id)
+    expect(card.get_by_role('checkbox')).to_be_checked()
+    expect(page.locator('#retryDraft')).to_be_visible()
+    page.locator('#retryDraft').click()
+    saved(page)
+    writes = [call['arguments'] for call in calls if call['name']=='save_draft']
+    assert writes[-1] == writes[-2]
+    page.set_content(html)
+    page.get_by_role('button', name='등 B · PULL B').click()
+    expect(equipment).to_have_value(LIFE)
+    expect(weight).to_have_attribute('id', original_id)
+    draft = service.draft(f'v1:PULL B:{DAY}')['data']
+    record = next(r for r in draft['records'] if r['name'] == '하이로우')
+    assert record['equipment_drafts'][NAUTILUS]['sets'][0]['weight'] == '22'
+    assert not record['equipment_drafts'][LIFE]['sets'][1]['active']
+    change_date(page, '2026-10-02')
+    expect(weight).to_have_value('')
+    change_date(page, DAY)
+    expect(weight).to_have_attribute('id', original_id)
+    page.evaluate("Object.defineProperty(navigator, 'clipboard', {value:{writeText:async()=>{throw Error('no clipboard')}}})")
+    page.locator('#copy').click()
+    expect(page.locator('#backup')).to_be_visible()
+    backup = page.locator('#backup').input_value()
+    assert '너틸러스 (Nautilus) (비선택, 미완료): 22' in backup and '(비활성)' in backup
+    page.locator('#prepare').click()
+    expect(page.locator('#confirmedSummary')).to_contain_text('라이프 피트니스')
+    page.locator('#commit').click()
+    expect(page.locator('#resultList')).to_contain_text('라이프 피트니스')
+    card.get_by_role('button', name='기구 진행 상세').click()
+    expect(page.locator('#progressDetail')).to_contain_text('라이프 피트니스')
+    page.get_by_role('button',name='← 운동 기록').click()
+    expect(weight).to_have_value('35')

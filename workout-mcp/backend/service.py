@@ -120,7 +120,10 @@ class Service:
     mixed_weights=False
 
     def normalize(self,p):
-        d=date.fromisoformat(p['date']).isoformat(); cfg=self.routine_config(p['routine']); names={a[0] for a in cfg['exercises']}; seen=set(); records=[]
+        return self._normalize(p, self.routine_config(p['routine']))
+
+    def _normalize(self,p,cfg):
+        d=date.fromisoformat(p['date']).isoformat(); names={a[0] for a in cfg['exercises']}; seen=set(); records=[]
         for rec in p['records']:
             name=rec['name']
             if name not in names: raise Blocked(f'{name}: 이 루틴에 없는 종목입니다.')

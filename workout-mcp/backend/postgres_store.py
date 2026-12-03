@@ -9,6 +9,7 @@ import psycopg
 from mcp.server.auth.middleware.auth_context import get_access_token
 from psycopg.types.json import Jsonb
 
+from . import equipment
 from . import routines as routine_rules
 from .workbook import Blocked
 
@@ -30,8 +31,9 @@ def owner_key():
 
 
 class PostgresWorkoutStore:
-    def __init__(self, dsn):
+    def __init__(self, dsn, *, equipment_read_only=False):
         self.dsn = dsn
+        self.equipment_read_only = equipment_read_only
 
     def connect(self):
         return psycopg.connect(self.dsn or os.environ['DATABASE_URL'], connect_timeout=8)
@@ -54,6 +56,17 @@ class PostgresWorkoutStore:
             connection.execute(
                 'CREATE INDEX IF NOT EXISTS workout_private_recent '
                 'ON workout_private_records (owner, exercise, workout_date DESC)'
+            )
+            connection.execute(
+                'CREATE TABLE IF NOT EXISTS workout_private_equipment_records ('
+                'owner TEXT NOT NULL, workout_date DATE NOT NULL, slot_id TEXT NOT NULL, equipment_id TEXT NOT NULL, '
+                'routine TEXT NOT NULL, memo TEXT NOT NULL, record JSONB NOT NULL, '
+                'confirmed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), '
+                'PRIMARY KEY (owner, workout_date, slot_id, equipment_id))'
+            )
+            connection.execute(
+                'CREATE INDEX IF NOT EXISTS workout_private_equipment_recent '
+                'ON workout_private_equipment_records (owner, slot_id, equipment_id, workout_date DESC)'
             )
             connection.execute(
                 'CREATE TABLE IF NOT EXISTS workout_private_confirmations ('
@@ -91,6 +104,15 @@ class PostgresWorkoutStore:
         key = (owner_key(), draft_id)
         try:
             with self.connect() as connection:
+                self._lock_workout(connection, key[0])
+                current = connection.execute(
+                    'SELECT revision, data FROM workout_private_drafts WHERE owner=%s AND id=%s', key,
+                ).fetchone()
+                if current == (revision + 1, encoded):
+                    return {'id': draft_id, 'revision': revision + 1}
+                if (current[0] if current else 0) != revision:
+                    raise Blocked('다른 화면에서 임시 기록 수정됨. 덮어쓰기 차단')
+                self._protect_draft(connection, *key, encoded, current[1] if current else None)
                 if revision == 0:
                     changed = connection.execute(
                         'INSERT INTO workout_private_drafts (owner, id, revision, data) VALUES (%s, %s, 1, %s) '
@@ -104,14 +126,47 @@ class PostgresWorkoutStore:
                         (encoded, *key, revision),
                     ).fetchone()
                 if not changed:
-                    current = connection.execute(
-                        'SELECT revision, data FROM workout_private_drafts WHERE owner=%s AND id=%s', key,
-                    ).fetchone()
-                    if current != (revision + 1, encoded):
-                        raise Blocked('다른 화면에서 임시 기록 수정됨. 덮어쓰기 차단')
+                    raise Blocked('다른 화면에서 임시 기록 수정됨. 덮어쓰기 차단')
         except psycopg.Error:
             raise Blocked('임시 기록 DB 저장 실패. 다시 시도하세요.') from None
         return {'id': draft_id, 'revision': revision + 1}
+
+    @staticmethod
+    def _draft_slots(data):
+        if not isinstance(data, dict) or not isinstance(data.get('records'), list):
+            return {}
+        records = [record for record in data['records']
+                   if isinstance(record, dict) and isinstance(record.get('slot_id'), str)]
+        by_slot = {record['slot_id']: record for record in records}
+        if len(records) != len(by_slot):
+            raise Blocked(equipment.REFRESH_DRAFT)
+        return by_slot
+
+    def _protect_draft(self, connection, owner, draft_id, encoded, previous):
+        old = self._draft_slots(json.loads(previous)) if previous else {}
+        data = json.loads(encoded)
+        new = self._draft_slots(data)
+        required = set()
+        if draft_id.startswith('v1:') and ':' in draft_id[3:]:
+            routine_id = draft_id[3:].rsplit(':', 1)[0]
+            _, routines = self._current_routines(connection, owner)
+            required = {e['slot_id'] for e in self._exercise_rules(routines).get(routine_id, {}).values()
+                        if e.get('equipment_options')}
+        if self.equipment_read_only and (required or old or new):
+            raise Blocked(equipment.READ_ONLY)
+        if not (required | old.keys()) <= new.keys():
+            raise Blocked(equipment.REFRESH_DRAFT)
+        if new and f"v1:{data.get('routine')}:{data.get('date')}" != draft_id:
+            raise Blocked(equipment.REFRESH_DRAFT)
+        for slot, entry in new.items():
+            variants = entry.get('equipment_drafts')
+            if not isinstance(variants, dict):
+                raise Blocked(equipment.REFRESH_DRAFT)
+            prior = old.get(slot, {})
+            if not prior.get('equipment_drafts', {}).keys() <= variants.keys():
+                raise Blocked(equipment.REFRESH_DRAFT)
+            if 'unassigned' in prior and entry.get('unassigned') != prior['unassigned']:
+                raise Blocked(equipment.REFRESH_DRAFT)
 
     def latest(self, exercises):
         owner = owner_key()
@@ -139,7 +194,22 @@ class PostgresWorkoutStore:
             result.setdefault(name, []).append({'date': day.isoformat(), 'record': record})
         return result
 
-    def prepare(self, payload, routine_version):
+    def equipment_history(self, slot_ids):
+        result = {}
+        if slot_ids:
+            rows = self._query(
+                'SELECT slot_id, equipment_id, workout_date, record, confirmed_at '
+                'FROM workout_private_equipment_records WHERE owner=%s AND slot_id=ANY(%s) '
+                'ORDER BY workout_date, confirmed_at',
+                (owner_key(), list(slot_ids)), '기구 운동 기록을 조회하지 못했습니다.',
+            )
+            for slot, option, day, record, confirmed_at in rows:
+                result.setdefault((slot, option), []).append({
+                    'date': day.isoformat(), 'record': record, 'confirmed_at': confirmed_at,
+                })
+        return result
+
+    def prepare(self, payload, routine_version, *, draft=None):
         owner = owner_key()
         token = uuid4().hex
         try:
@@ -148,15 +218,27 @@ class PostgresWorkoutStore:
                 current, _ = self._current_routines(connection, owner)
                 if current != routine_version:
                     raise Blocked(STALE_ROUTINE)
+                if draft:
+                    if self.equipment_read_only:
+                        raise Blocked(equipment.READ_ONLY)
+                    self._match_draft(connection, owner, draft)
                 if not self._new_records(connection, owner, payload):
                     return {'state': 'duplicate', 'preview': payload, 'message': '이미 저장된 운동 기록입니다.'}
                 connection.execute(
                     'INSERT INTO workout_private_confirmations (owner, token, payload) VALUES (%s,%s,%s)',
-                    (owner, token, Jsonb(payload)),
+                    (owner, token, Jsonb({**payload, '_draft': draft} if draft else payload)),
                 )
         except psycopg.Error:
             raise Blocked('저장 미리보기 DB 요청 실패. 다시 시도하세요.') from None
         return {'state': 'prepared', 'token': token, 'preview': payload}
+
+    @staticmethod
+    def _match_draft(connection, owner, draft):
+        found = connection.execute(
+            'SELECT revision FROM workout_private_drafts WHERE owner=%s AND id=%s', (owner, draft['id']),
+        ).fetchone()
+        if found != (draft['revision'],):
+            raise Blocked(equipment.REFRESH_DRAFT)
 
     def commit(self, token):
         owner = owner_key()
@@ -177,16 +259,30 @@ class PostgresWorkoutStore:
                     raise Blocked('확인 시간이 지났습니다. 저장 미리보기를 다시 열어 주세요.')
 
                 _, current = self._current_routines(connection, owner)
-                order = self._exercise_orders(current).get(payload['routine'])
-                if order is None or any(record['name'] not in order for record in payload['records']):
+                allowed = self._exercise_rules(current).get(payload['routine'])
+                if allowed is None or any(not self._record_allowed(record, allowed) for record in payload['records']):
                     raise Blocked(STALE_ROUTINE)
+                draft = payload.pop('_draft', None)
+                if draft:
+                    if self.equipment_read_only:
+                        raise Blocked(equipment.READ_ONLY)
+                    self._match_draft(connection, owner, draft)
                 records = self._new_records(connection, owner, payload)
                 for record in records:
-                    connection.execute(
-                        'INSERT INTO workout_private_records '
-                        '(owner, workout_date, exercise, routine, memo, record) VALUES (%s,%s,%s,%s,%s,%s)',
-                        (owner, payload['date'], record['name'], payload['routine'], payload['memo'], Jsonb(record)),
-                    )
+                    common = (payload['routine'], payload['memo'], Jsonb(record))
+                    if 'equipment_id' in record:
+                        connection.execute(
+                            'INSERT INTO workout_private_equipment_records '
+                            '(owner, workout_date, slot_id, equipment_id, routine, memo, record) '
+                            'VALUES (%s,%s,%s,%s,%s,%s,%s)',
+                            (owner, payload['date'], record['slot_id'], record['equipment_id'], *common),
+                        )
+                    else:
+                        connection.execute(
+                            'INSERT INTO workout_private_records '
+                            '(owner, workout_date, exercise, routine, memo, record) VALUES (%s,%s,%s,%s,%s,%s)',
+                            (owner, payload['date'], record['name'], *common),
+                        )
                 result = {
                     'state': 'verified', 'mode': 'neon-demo', 'preview': payload,
                     'message': '운동 기록을 저장했습니다.' if records else '이미 저장된 운동 기록입니다.',
@@ -199,19 +295,44 @@ class PostgresWorkoutStore:
             raise Blocked('운동 기록 DB에 저장하지 못했습니다.') from None
         return result
 
+    @staticmethod
+    def _record_allowed(record, allowed):
+        current = allowed.get(record['name'])
+        if current is None:
+            return False
+        options = equipment.option_map(current)
+        if not options:
+            return 'equipment_id' not in record
+        return (record.get('slot_id') == current['slot_id']
+                and record.get('equipment_id') in options
+                and record.get('equipment_label') == options[record['equipment_id']])
+
     def _new_records(self, connection, owner, payload):
         rows = connection.execute(
             'SELECT exercise, record FROM workout_private_records '
             'WHERE owner=%s AND workout_date=%s AND exercise=ANY(%s)',
-            (owner, payload['date'], [record['name'] for record in payload['records']]),
+            (owner, payload['date'], [r['name'] for r in payload['records'] if 'equipment_id' not in r]),
         ).fetchall()
         existing = dict(rows)
+        slots = [record['slot_id'] for record in payload['records'] if 'equipment_id' in record]
+        equipped = {}
+        if slots:
+            equipped = {(slot, option): record for slot, option, record in connection.execute(
+                'SELECT slot_id, equipment_id, record FROM workout_private_equipment_records '
+                'WHERE owner=%s AND workout_date=%s AND slot_id=ANY(%s)', (owner, payload['date'], slots),
+            ).fetchall()}
         pending = []
         for record in payload['records']:
-            previous = existing.get(record['name'])
+            if 'equipment_id' in record:
+                previous = equipped.get((record['slot_id'], record['equipment_id']))
+                comparable = ('weights', 'reps', 'unit', 'bodyweight')
+                same = previous is not None and all(previous.get(k) == record.get(k) for k in comparable)
+            else:
+                previous = existing.get(record['name'])
+                same = previous == record
             if previous is None:
                 pending.append(record)
-            elif previous != record:
+            elif not same:
                 raise Blocked(f'{record["name"]}: 이 날짜에 다른 값으로 이미 저장된 기록이 있습니다. 저장된 기록은 아직 수정할 수 없습니다.')
         return pending
 
@@ -231,10 +352,15 @@ class PostgresWorkoutStore:
         return row or (0, None)
 
     @staticmethod
-    def _exercise_orders(routines):
+    def _exercise_rules(routines):
         if routines is None:
             routines = routine_rules.to_public(routine_rules.default_internal())
-        return {routine['id']: [exercise['name'] for exercise in routine['exercises']] for routine in routines}
+        return {routine['id']: {exercise['name']: exercise for exercise in routine['exercises']} for routine in routines}
+
+    @classmethod
+    def _exercise_orders(cls, routines):
+        return {routine: [(name, equipment.fields(exercise)) for name, exercise in exercises.items()]
+                for routine, exercises in cls._exercise_rules(routines).items()}
 
     def _query(self, sql, params, message):
         try:
@@ -259,6 +385,12 @@ class PostgresWorkoutStore:
         if not rows:
             raise Blocked(f'루틴 버전 {version}을(를) 찾을 수 없습니다.')
         return rows[0][0]
+
+    def routine_versions(self):
+        return [row[0] for row in self._query(
+            'SELECT routines FROM workout_private_routines WHERE owner=%s ORDER BY version DESC',
+            (owner_key(),), '루틴 이력을 조회하지 못했습니다.',
+        )]
 
     def routine_history(self, limit=5):
         rows = self._query(
@@ -318,6 +450,11 @@ class PostgresWorkoutStore:
                 if current != base_version:
                     raise Blocked('미리보기 이후 루틴이 바뀌었습니다. 지금 루틴으로 미리보기를 다시 만들어 주세요.')
                 new_orders = self._exercise_orders(routines)
+                if self.equipment_read_only:
+                    old_slots = self._configured_slots(self._exercise_rules(previous))
+                    new_slots = self._configured_slots(self._exercise_rules(routines))
+                    if old_slots != new_slots:
+                        raise Blocked(equipment.READ_ONLY)
                 changed = [routine for routine, order in self._exercise_orders(previous).items()
                            if new_orders.get(routine) != order]
                 version = current + 1
@@ -340,3 +477,9 @@ class PostgresWorkoutStore:
         return {'state': 'applied', 'version': version, 'previous_version': base_version, 'lines': summary['lines'],
                 'routine_ids': [r['id'] for r in routines],
                 'message': f'루틴을 버전 {version}으로 바꿨습니다. 버전 {base_version}으로 되돌릴 수 있습니다.'}
+
+    @staticmethod
+    def _configured_slots(routines):
+        return {(routine, name): equipment.fields(exercise)
+                for routine, exercises in routines.items() for name, exercise in exercises.items()
+                if exercise.get('slot_id')}

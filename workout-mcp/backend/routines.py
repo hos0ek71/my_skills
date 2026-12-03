@@ -10,6 +10,7 @@ import json
 import re
 from pathlib import Path
 
+from . import equipment
 from .workbook import Blocked
 
 DEFAULT_FILE = Path(__file__).resolve().parents[1] / 'config' / 'routines.json'
@@ -26,18 +27,24 @@ def default_internal():
 def to_public(internal):
     return [
         {'id': rid, 'label': cfg['label'], 'body': cfg.get('body', cfg['label']), 'note': cfg.get('note', ''),
-         'exercises': [{'name': n, 'sets': s, 'reps_min': lo, 'reps_max': hi, 'rest_seconds': rest}
+         'exercises': [{'name': n, 'sets': s, 'reps_min': lo, 'reps_max': hi, 'rest_seconds': rest,
+                        **cfg.get('equipment', {}).get(n, {})}
                        for n, s, lo, hi, rest in cfg['exercises']]}
         for rid, cfg in internal.items()
     ]
 
 
 def to_internal(public):
-    return {
+    result = {
         r['id']: {'label': r['label'], 'body': r['body'], 'note': r['note'],
                   'exercises': [[e['name'], e['sets'], e['reps_min'], e['reps_max'], e['rest_seconds']] for e in r['exercises']]}
         for r in public
     }
+    for routine in public:
+        entries = {exercise['name']: equipment.fields(exercise) for exercise in routine['exercises'] if equipment.fields(exercise)}
+        if entries:
+            result[routine['id']]['equipment'] = entries
+    return result
 
 
 def _text(value, field, limit, *, required=True, default=''):
@@ -69,7 +76,7 @@ def validate(routines):
         raise Blocked('routines: 루틴 목록 전체(배열)를 보내 주세요.')
     if len(routines) > LIMITS['routines']:
         raise Blocked(f"루틴은 {LIMITS['routines']}개까지 만들 수 있습니다.")
-    seen, result = set(), []
+    seen, slots, result = set(), set(), []
     for i, routine in enumerate(routines, 1):
         if not isinstance(routine, dict):
             raise Blocked(f'{i}번째 루틴: 객체여야 합니다.')
@@ -97,7 +104,14 @@ def validate(routines):
             if low > high:
                 raise Blocked(f'{rid} {name}: reps_min이 reps_max보다 큽니다.')
             rest = _number(exercise.get('rest_seconds'), f'{rid} {name} rest_seconds', *LIMITS['rest_seconds'])
-            items.append({'name': name, 'sets': sets, 'reps_min': low, 'reps_max': high, 'rest_seconds': rest})
+            options = equipment.validate(exercise, _text)
+            if options:
+                slot = options['slot_id']
+                if slot in slots:
+                    raise Blocked(f'{rid}: 기구 슬롯 ID가 중복됩니다.')
+                slots.add(slot)
+            items.append({'name': name, 'sets': sets, 'reps_min': low, 'reps_max': high,
+                          'rest_seconds': rest, **options})
         result.append({'id': rid, 'label': label, 'body': body, 'note': note, 'exercises': items})
     return result
 
@@ -115,6 +129,12 @@ def _plan(e):
     rest = e['rest_seconds']
     rest_text = f'{rest // 60}분' + (f' {rest % 60}초' if rest % 60 else '') if rest >= 60 else f'{rest}초'
     return f"{e['sets']}×{e['reps_min']}~{e['reps_max']} · 휴식 {rest_text}"
+
+
+def _option_summary(exercise):
+    options = ', '.join(equipment.option_map(exercise).values())
+    default = equipment.option_map(exercise).get(exercise.get('default_equipment_id'))
+    return (options or '선택 기구 없음') + (f' (기본 {default})' if default else '')
 
 
 def summarize(old, new, known_exercises):
@@ -141,11 +161,17 @@ def summarize(old, new, known_exercises):
         for e in r['exercises']:
             if e['name'] not in old_ex:
                 lines.append(f"{r['id']}: 종목 추가 · {e['name']} {_plan(e)}")
-            elif old_ex[e['name']] != e:
+                if e.get('equipment_options'):
+                    lines.append(f"{r['id']}: {e['name']} 기구 · {_option_summary(e)}")
+            elif _plan(old_ex[e['name']]) != _plan(e):
                 lines.append(f"{r['id']}: {e['name']} {_plan(old_ex[e['name']])} → {_plan(e)}")
+            if e['name'] in old_ex and equipment.fields(old_ex[e['name']]) != equipment.fields(e):
+                lines.append(f"{r['id']}: {e['name']} 기구 · {_option_summary(old_ex[e['name']])} → {_option_summary(e)}")
         for e in before['exercises']:
             if e['name'] not in new_ex:
                 lines.append(f"{r['id']}: 종목 삭제 · {e['name']}")
+                if e.get('equipment_options'):
+                    lines.append(f"{r['id']}: {e['name']} 기구 입력·이력은 보존됩니다.")
         kept_old = [e['name'] for e in before['exercises'] if e['name'] in new_ex]
         kept_new = [e['name'] for e in r['exercises'] if e['name'] in old_ex]
         if kept_old != kept_new:
