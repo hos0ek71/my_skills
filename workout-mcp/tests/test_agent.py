@@ -1,0 +1,309 @@
+"""Isolated agent contract with a synthetic provider transport."""
+import asyncio
+import json
+import os
+import time
+import unittest
+from contextlib import contextmanager
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+import httpx
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.auth.provider import AccessToken
+
+from backend.agent_engine import AgentEngine
+from backend.agent_provider import CloudflareProvider, ProviderError
+from backend.agent_routes import create_isolated_agent_app
+from backend.agent_tools import ToolExecutor
+from backend.neon_service import NeonWorkoutService
+from backend.postgres_store import PostgresWorkoutStore, owner_for
+from backend.routines import default_internal, to_public
+from backend.workbook import Blocked
+
+
+MESSAGE = 'PULL B 하이로우를 첫 번째로 옮겨 줘.'
+COMPARE = '하이로우는 너틸러스랑 라이프 피트니스의 최근 기록을 각각 보여 줘.'
+
+
+def response(*calls, finish='tool_calls', content=None):
+    return {'choices': [{'finish_reason': finish, 'message': {'content': content, 'tool_calls': [
+        {'type': 'function', 'function': {'name': name, 'arguments': args}}
+        for name, args in calls
+    ]}}]}
+
+
+class Provider:
+    def __init__(self, output):
+        self.output = output
+        self.calls = []
+
+    async def infer(self, message, timeout):
+        self.calls.append((message, timeout))
+        return self.output
+
+
+class EngineTests(unittest.IsolatedAsyncioTestCase):
+    def engine(self, output):
+        self.provider = Provider(output)
+        self.executor = Mock(spec=ToolExecutor)
+        self.executor.version.return_value = 1
+        self.executor.execute.return_value = {'state': 'read_result', 'result': {}}
+        return AgentEngine(self.provider, self.executor, (MESSAGE, COMPARE))
+
+    async def test_fails_closed_before_sending_private_or_unknown_input(self):
+        agent = self.engine(response())
+        self.assertEqual((await agent.chat(MESSAGE + ' INTERNAL-PERSONAL-DATA'))['state'],
+                         'needs_clarification')
+        self.assertFalse(self.provider.calls)
+        self.executor.version.assert_not_called()
+
+    async def test_invalid_second_call_does_not_execute_first(self):
+        agent = self.engine(response(('get_progress', '{"exercise":"하이로우","equipment":"너틸러스"}'),
+                                     ('get_progress', '{"exercise":')))
+        self.assertEqual((await agent.chat(COMPARE))['error'], 'invalid_model_output')
+        self.executor.execute.assert_not_called()
+
+    async def test_duplicate_unlisted_wrong_type_and_truncation(self):
+        for output in (
+            response(('get_routine', '{"routine":"PULL B","routine":"PULL A"}')),
+            response(('apply_routine_change', '{"token":"untrusted"}')),
+            response(('propose_routine_change',
+                      '{"action":"move_exercise","routine":"PULL B","exercise":"하이로우","position":true}')),
+            response(('get_routine', '{"routine":"PULL B"}'), finish='length'),
+            response(('get_routine', '{"routine":"PULL B"}'), finish='content_filter'),
+        ):
+            with self.subTest(output=output):
+                agent = self.engine(output)
+                self.assertEqual((await agent.chat(MESSAGE))['error'], 'invalid_model_output')
+                self.executor.execute.assert_not_called()
+
+    async def test_missing_or_guessed_targets_require_clarification(self):
+        for args in (
+            '{"action":"add_equipment","routine":"PULL B","exercise":"하이로우"}',
+            '{"action":"move_exercise","routine":"PULL B","exercise":"하이로우","position":2}',
+        ):
+            agent = self.engine(response(('propose_routine_change', args)))
+            self.assertEqual((await agent.chat(MESSAGE))['state'], 'needs_clarification')
+            self.executor.execute.assert_not_called()
+
+    async def test_model_prose_is_not_used_as_action_or_response(self):
+        agent = self.engine(response(finish='stop', content='UNTRUSTED_RESPONSE'))
+        output = await agent.chat(MESSAGE)
+        self.assertEqual(output['state'], 'needs_clarification')
+        self.assertNotIn('UNTRUSTED_RESPONSE', json.dumps(output))
+        self.executor.execute.assert_not_called()
+
+    async def test_deadline_and_valid_comparison(self):
+        agent = self.engine(response(
+            ('get_progress', '{"exercise":"하이로우","equipment":"너틸러스"}'),
+            ('get_progress', '{"exercise":"하이로우","equipment":"라이프 피트니스"}'),
+        ))
+        self.assertEqual((await agent.chat(COMPARE))['state'], 'read_result')
+        self.assertEqual(len(self.executor.execute.call_args.args[0]), 2)
+        self.executor.execute.reset_mock()
+
+        async def slow(*_):
+            await asyncio.sleep(1)
+
+        self.provider.infer = slow
+        self.assertEqual((await agent.chat(COMPARE, deadline=time.monotonic() + 0.01))['error'], 'agent_timeout')
+        self.executor.execute.assert_not_called()
+
+
+class ProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_payload_and_no_redirect(self):
+        requests = []
+
+        def send(request):
+            requests.append(request)
+            return httpx.Response(307, headers={'Location': 'https://example.invalid/'})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(send), follow_redirects=True) as client:
+            provider = CloudflareProvider(client, 'a' * 32, 'synthetic-test-token')
+            with self.assertRaises(ProviderError):
+                await provider.infer(MESSAGE, 5)
+        [request] = requests
+        self.assertEqual(request.url.host, 'api.cloudflare.com')
+        body = json.loads(request.content)
+        self.assertEqual(body['model'], '@cf/google/gemma-4-26b-a4b-it')
+        self.assertEqual(body['chat_template_kwargs'], {'enable_thinking': False})
+        self.assertEqual(body['messages'][1], {'role': 'user', 'content': MESSAGE})
+        self.assertEqual(body['max_tokens'], 512)
+        self.assertNotIn('apply_routine_change', json.dumps(body))
+
+
+class RouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_auth_origin_and_cache_boundary(self):
+        verifier = Mock()
+        verifier.verify.return_value = None
+        agent = Mock(spec=AgentEngine)
+        app = create_isolated_agent_app(agent, None, verifier, 'https://synthetic.invalid')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+            unauthorized = await client.post('/api/agent/chat', json={'message': MESSAGE})
+            self.assertEqual(unauthorized.status_code, 401)
+            self.assertEqual(unauthorized.headers['cache-control'], 'no-store')
+            forbidden = await client.post('/api/agent/chat', json={'message': MESSAGE},
+                                          headers={'origin': 'https://other.invalid'})
+            self.assertEqual(forbidden.status_code, 403)
+        agent.chat.assert_not_called()
+
+
+class ProviderFailuresTest(unittest.IsolatedAsyncioTestCase):
+    async def test_provider_errors_do_not_retry_or_execute(self):
+        for status, payload, error in (
+            (429, {'errors': [{'code': 3036}]}, 'agent_quota_exhausted'),
+            (429, {'errors': [{'code': 3040}]}, 'agent_rate_limited'),
+            (401, {}, 'agent_unavailable'),
+            (503, {}, 'agent_unavailable'),
+        ):
+            with self.subTest(status=status, error=error):
+                send = Mock(return_value=httpx.Response(status, json=payload))
+                executor = Mock(spec=ToolExecutor)
+                executor.version.return_value = 1
+                async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+                    provider = CloudflareProvider(client, 'a' * 32, 'synthetic-test-token')
+                    result = await AgentEngine(provider, executor, (MESSAGE,)).chat(MESSAGE)
+                self.assertEqual(result['error'], error)
+                send.assert_called_once()
+                executor.execute.assert_not_called()
+
+
+@unittest.skipUnless(os.getenv('WORKOUT_TEST_POSTGRES_DSN'), 'requires isolated test Postgres')
+class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.store = PostgresWorkoutStore(os.environ['WORKOUT_TEST_POSTGRES_DSN'])
+        self.store.initialize()
+        self.service = NeonWorkoutService(self.store)
+        self.origin = 'https://synthetic.invalid'
+        self.actors = {key: AccessToken(token=key, client_id='synthetic-test', scopes=[],
+                                         subject=uuid4().hex, claims={'iss': self.origin})
+                       for key in ('actor-a', 'actor-b')}
+        self.verifier = Mock()
+        self.verifier.verify.side_effect = self.actors.get
+
+    @contextmanager
+    def as_user(self, key='actor-a'):
+        scope = auth_context_var.set(AuthenticatedUser(self.actors[key]))
+        try:
+            yield
+        finally:
+            auth_context_var.reset(scope)
+
+    def app(self, provider=None):
+        agent = AgentEngine(provider or Provider(response(
+            ('propose_routine_change', '{"action":"move_exercise","routine":"PULL B",'
+                                       '"exercise":"하이로우","position":1}'))),
+            ToolExecutor(self.service), (MESSAGE,))
+        api = create_isolated_agent_app(agent, self.service, self.verifier, self.origin)
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test')
+
+    def headers(self, key='actor-a'):
+        return {'authorization': f'Bearer {key}', 'origin': self.origin}
+
+    def changes(self):
+        routines = to_public(default_internal())
+        routines[0]['note'] = '합성 루틴 수정'
+        return routines
+
+    def agent_proposal_count(self):
+        owner = owner_for(self.origin, self.actors['actor-a'].subject)
+        with self.store.connect() as connection:
+            return connection.execute(
+                "SELECT count(*) FROM workout_private_routine_proposals WHERE owner=%s AND summary ? '_agent_proposal'",
+                (owner,),
+            ).fetchone()[0]
+
+    async def test_owner_channel_and_concurrent_confirmation(self):
+        async with self.app() as client:
+            with self.as_user():
+                ordinary = self.service.propose_routines(self.changes())['token']
+            rejected = await client.post('/api/agent/confirm', headers=self.headers(),
+                                         json={'proposal_token': ordinary})
+            self.assertEqual(rejected.status_code, 404)
+
+            preview = await client.post('/api/agent/chat', headers=self.headers(), json={'message': MESSAGE})
+            self.assertEqual(preview.json()['state'], 'awaiting_approval')
+            token = preview.json()['result']['token']
+            with self.as_user():
+                self.assertEqual(self.service.list_routines()['version'], 0)
+                with self.assertRaises(Blocked):
+                    self.service.apply_routines(token)
+            denied = await client.post('/api/agent/confirm', headers=self.headers('actor-b'),
+                                       json={'proposal_token': token})
+            self.assertEqual(denied.status_code, 404)
+            approvals = await asyncio.gather(*[
+                client.post('/api/agent/confirm', headers=self.headers(), json={'proposal_token': token})
+                for _ in range(2)
+            ])
+            self.assertEqual({item.json()['already_applied'] for item in approvals}, {False, True})
+            with self.as_user():
+                self.assertEqual(self.service.list_routines()['version'], 1)
+
+    async def test_routine_changed_during_model_call(self):
+        provider = Provider(None)
+
+        async def infer(*_):
+            self.service.apply_routines(self.service.propose_routines(self.changes())['token'])
+            return response(('propose_routine_change', '{"action":"move_exercise","routine":"PULL B",'
+                                                        '"exercise":"하이로우","position":1}'))
+
+        provider.infer = infer
+        async with self.app(provider) as client:
+            result = await client.post('/api/agent/chat', headers=self.headers(), json={'message': MESSAGE})
+            self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.agent_proposal_count(), 0)
+
+    async def test_routine_changed_at_insert_or_before_confirmation(self):
+        with self.as_user():
+            competing = self.service.propose_routines(self.changes())['token']
+        save = self.store.propose_routines
+
+        def race(*args, **kwargs):
+            self.service.apply_routines(competing)
+            return save(*args, **kwargs)
+
+        async with self.app() as client:
+            with patch.object(self.store, 'propose_routines', side_effect=race):
+                stale = await client.post('/api/agent/chat', headers=self.headers(), json={'message': MESSAGE})
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(self.agent_proposal_count(), 0)
+            preview = await client.post('/api/agent/chat', headers=self.headers(), json={'message': MESSAGE})
+            with self.as_user():
+                self.service.apply_routines(self.service.propose_routines(to_public(default_internal()))['token'])
+            rejected = await client.post('/api/agent/confirm', headers=self.headers(),
+                                         json={'proposal_token': preview.json()['result']['token']})
+            self.assertEqual(rejected.status_code, 409)
+
+    async def test_expired_agent_confirmation_is_rejected(self):
+        async with self.app() as client:
+            preview = await client.post('/api/agent/chat', headers=self.headers(), json={'message': MESSAGE})
+            token = preview.json()['result']['token']
+            with self.store.connect() as connection:
+                connection.execute(
+                    "UPDATE workout_private_routine_proposals SET created_at=now()-interval '16 minutes' WHERE token=%s",
+                    (token,),
+                )
+            rejected = await client.post('/api/agent/confirm', headers=self.headers(),
+                                         json={'proposal_token': token})
+            self.assertEqual(rejected.status_code, 409)
+
+
+class AppRegistrationTests(unittest.TestCase):
+    def test_product_app_does_not_register_agent_routes(self):
+        from app import create_app
+
+        api = create_app(issuer='https://synthetic.invalid', resource_url='https://synthetic.invalid/mcp',
+                         token_verifier=Mock(), session_verifier=Mock())
+        self.assertFalse(any(route.path.startswith('/api/agent') for route in api.routes))
+
+    def test_live_request_definition_matches_approved_probe(self):
+        from pathlib import Path
+        from runpy import run_path
+        from backend.agent_provider import OPTIMIZED_SYSTEM, OPTIMIZED_TOOLS
+
+        fixture = Path(__file__).resolve().parents[2] / 'docs/tasks/evidence/wo-agent-01/probe.py'
+        reference = run_path(str(fixture))
+        self.assertEqual(OPTIMIZED_SYSTEM, reference['OPTIMIZED_SYSTEM'])
+        self.assertEqual(OPTIMIZED_TOOLS, reference['OPTIMIZED_TOOLS'])

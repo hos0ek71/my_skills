@@ -1,0 +1,109 @@
+"""Standalone FastAPI surface for isolated test runs."""
+
+import re
+from time import monotonic
+
+from fastapi import FastAPI, Request
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
+
+from .agent_engine import MAX_MESSAGE, REQUEST_SECONDS
+from .agent_provider import strict_json
+from .web import MAX_TOKEN
+from .workbook import Blocked
+
+
+ERROR_STATUS = {
+    'invalid_model_output': 502, 'agent_unavailable': 503, 'workout_unavailable': 503,
+    'agent_timeout': 504, 'agent_quota_exhausted': 429, 'agent_rate_limited': 429,
+    'stale_routine': 409,
+}
+
+
+def _respond(result, status=200):
+    return JSONResponse({'schema_version': 1, **result}, status_code=status, headers={'Cache-Control': 'no-store'})
+
+
+def _error(code, status):
+    return _respond({'state': 'error', 'source': 'server', 'error': code}, status)
+
+
+async def _read_one(request, limit, field):
+    if request.headers.get('content-type', '').split(';', 1)[0].lower() != 'application/json':
+        return None, _error('invalid_media_type', 415)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            return None, _error('agent_request_too_large', 413)
+        body.extend(chunk)
+    try:
+        parsed = strict_json(body)
+        if type(parsed) is dict and parsed.keys() == {field} and type(parsed[field]) is str:
+            return parsed[field], None
+    except (ValueError, RecursionError):
+        pass
+    return None, _error('invalid_agent_request', 400)
+
+
+def create_isolated_agent_app(engine, service, verifier, origin, *, observer=None):
+    api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    async def authenticate(request):
+        if request.headers.get('origin') not in (None, origin):
+            return None, _error('invalid_origin', 403)
+        header = request.headers.get('authorization', '')
+        user = None
+        if len(header) <= MAX_TOKEN + 7 and header.lower().startswith('bearer '):
+            user = await run_in_threadpool(verifier.verify, header[7:])
+        if user is None:
+            return None, _error('login_required', 401)
+        return user, None
+
+    @api.post('/api/agent/chat')
+    async def chat(request: Request):
+        started = monotonic()
+        user, failure = await authenticate(request)
+        if failure is not None:
+            return failure
+        message, failure = await _read_one(request, 8192, 'message')
+        if failure is not None:
+            return failure
+        if not 0 < len(message) <= MAX_MESSAGE:
+            return _error('invalid_agent_request', 400)
+        context = auth_context_var.set(AuthenticatedUser(user))
+        audit = {}
+        try:
+            result = await engine.chat(message, deadline=started + REQUEST_SECONDS, audit=audit)
+            status = ERROR_STATUS.get(result.get('error'), 200)
+            if observer is not None:
+                observer({**audit, 'state': result['state'], 'error': result.get('error'),
+                          'server_ms': round((monotonic() - started) * 1000)})
+            return _respond(result, status)
+        finally:
+            auth_context_var.reset(context)
+
+    @api.post('/api/agent/confirm')
+    async def confirm(request: Request):
+        user, failure = await authenticate(request)
+        if failure is not None:
+            return failure
+        value, failure = await _read_one(request, 512, 'proposal_token')
+        if failure is not None:
+            return failure
+        if not re.fullmatch(r'[a-f0-9]{32}', value):
+            return _error('invalid_agent_request', 400)
+        context = auth_context_var.set(AuthenticatedUser(user))
+        try:
+            result = await run_in_threadpool(service.confirm_agent_proposal, value)
+            return _respond({'state': 'applied', 'source': 'server',
+                             'version': result['version'], 'already_applied': result.get('already_applied', False)})
+        except Blocked as error:
+            if str(error).startswith(('루틴 변경 제안이 만료', '미리보기 이후 루틴이 바뀌었습니다')):
+                return _error('stale_proposal', 409)
+            return _error('proposal_unavailable', 404)
+        finally:
+            auth_context_var.reset(context)
+
+    return api
