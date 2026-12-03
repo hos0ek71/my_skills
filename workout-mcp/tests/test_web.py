@@ -4,12 +4,14 @@ import os
 import time
 import unittest
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import httpx
 import jwt
+import psycopg
 from cryptography.hazmat.primitives.asymmetric import rsa
 from mcp.server.auth.provider import AccessToken
 
@@ -95,12 +97,16 @@ class SessionTokenVerifierTest(unittest.TestCase):
 
 class WebRoutesTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        # No database here: the account has not changed its routines, so the defaults apply.
+        # Route tests simulate defaults and an unavailable record database.
         from backend import routines
         from backend.neon_service import NeonWorkoutService
+        from backend.postgres_store import PostgresWorkoutStore
         stub = patch.object(NeonWorkoutService, 'routines', return_value=routines.default_internal())
         stub.start()
         self.addCleanup(stub.stop)
+        connection = patch.object(PostgresWorkoutStore, 'connect', side_effect=psycopg.OperationalError('private DSN'))
+        connection.start()
+        self.addCleanup(connection.stop)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=make_app()), base_url=ORIGIN)
 
     async def asyncTearDown(self):
@@ -155,9 +161,169 @@ class WebRoutesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failed.json()['structuredContent']['state'], 'error')
         self.assertNotIn('private test marker', failed.text)
 
+    async def test_last_workout_database_failure_keeps_current_choices(self):
+        from backend.neon_service import NeonWorkoutService
+        from backend.workbook import Blocked
+
+        call = {'name': 'open_workout', 'arguments': {'routine': 'PULL A'}}
+        headers = {'Authorization': 'Bearer web-user_1'}
+        response = await self.client.post('/api/tool', json=call, headers=headers)
+        data = response.json()['structuredContent']
+        self.assertEqual((data['mode'], data['requested']), ('neon-demo', 'PULL A'))
+        self.assertEqual([r['id'] for r in data['routines']], ['PUSH A', 'PUSH B', 'PULL A', 'PULL B', 'LEG', 'REST'])
+        for routine in data['routines']:
+            self.assertEqual(routine['last_workout_status'], 'rest' if routine['id'] == 'REST' else 'lookup_failed')
+            self.assertIsNone(routine['last_workout_date'])
+            self.assertIsNone(routine['days_since_last_workout'])
+        self.assertNotIn('private DSN', response.text)
+
+        with patch.object(NeonWorkoutService, 'routines', side_effect=Blocked('루틴 DB 조회 실패')):
+            failed = await self.client.post('/api/tool', json=call, headers=headers)
+        self.assertEqual(failed.json()['structuredContent'], {'state': 'error', 'error': '루틴 DB 조회 실패'})
+
+    async def test_last_workout_skips_lookup_for_rest_only_and_legacy_modes(self):
+        from backend.neon_service import NeonWorkoutService
+        from backend.postgres_store import PostgresWorkoutStore
+        from backend.service import Service
+
+        for mode in ('demo', 'drive'):
+            opened = Service(SimpleNamespace(mode=mode), None).open('PULL A')
+            self.assertEqual((opened['mode'], opened['requested']), (mode, 'PULL A'))
+            self.assertTrue(all(set(routine) == {'id', 'label'} for routine in opened['routines']))
+
+        with patch.object(NeonWorkoutService, 'routines', return_value={'REST': {'label': '휴식', 'exercises': []}}):
+            response = await self.client.post('/api/tool', json={'name': 'open_workout'},
+                                              headers={'Authorization': 'Bearer web-user_1'})
+        self.assertEqual(response.json()['structuredContent']['routines'][0]['last_workout_status'], 'rest')
+        PostgresWorkoutStore.connect.assert_not_called()
+
 
 @unittest.skipUnless(os.getenv('WORKOUT_TEST_POSTGRES_DSN'), 'requires isolated test Postgres')
 class SharedAccountTest(unittest.TestCase):
+    def test_last_workout_groups_confirmed_history_and_matches_both_channels(self):
+        from backend import routines
+        from backend.postgres_store import PostgresWorkoutStore, owner_for
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+        from psycopg.types.json import Jsonb
+
+        accounts = [f'user_{uuid4().hex}' for _ in range(2)]
+        owner, other_owner = [owner_for(ISSUER, name) for name in accounts]
+        dsn = os.environ['WORKOUT_TEST_POSTGRES_DSN']
+        store = PostgresWorkoutStore(dsn)
+        sets = [{'weight': '30', 'reps': '10', 'unit': 'kg'}]
+
+        def snapshot():
+            with store.connect() as conn:
+                return [
+                    conn.execute(sql, (owner, other_owner)).fetchall()
+                    for sql in (
+                        'SELECT * FROM workout_private_records WHERE owner IN (%s, %s) ORDER BY owner, workout_date, exercise',
+                        'SELECT * FROM workout_private_drafts WHERE owner IN (%s, %s) ORDER BY owner, id',
+                        'SELECT * FROM workout_private_confirmations WHERE owner IN (%s, %s) ORDER BY owner, token',
+                        'SELECT * FROM workout_private_routines WHERE owner IN (%s, %s) ORDER BY owner, version',
+                    )
+                ]
+
+        async def exercise():
+            app = make_app(dsn)
+            async with app.router.lifespan_context(app):
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as web:
+                    async def call(name, arguments=None, account=accounts[0]):
+                        response = await web.post('/api/tool', headers={'Authorization': f'Bearer web-{account}'},
+                                                  json={'name': name, 'arguments': arguments or {}})
+                        self.assertEqual(response.status_code, 200, response.text)
+                        return response.json()['structuredContent']
+
+                    async def prepare(day, routine='PULL A', account=accounts[0]):
+                        return await call('prepare_save', {'payload': {'routine': routine, 'date': day,
+                            'records': [{'name': '케이블 로우', 'sets': sets}]}}, account)
+
+                    async def save(day, routine='PULL A', account=accounts[0]):
+                        prepared = await prepare(day, routine, account)
+                        result = await call('commit_save', {'token': prepared['token']}, account)
+                        self.assertEqual(result['state'], 'verified')
+
+                    await save('2026-12-28')
+                    await save('2026-12-31')
+                    await save('2026-12-30', 'PULL B')  # Shared exercise, different routine ID.
+                    await save('2026-12-29', account=accounts[1])
+                    await save('2027-01-02')  # Future in both clock snapshots.
+                    self.assertEqual((await prepare('2027-01-01'))['state'], 'prepared')
+                    await call('save_draft', {'id': 'v1:PULL A:2027-01-01', 'revision': 0,
+                                              'data': {'memo': 'synthetic draft'}})
+
+                    revised = routines.to_public(routines.default_internal())
+                    pull = next(r for r in revised if r['id'] == 'PULL A')
+                    pull.update(label='다시 이름 붙인 등', exercises=pull['exercises'][:1])
+                    revised.append({**pull, 'id': 'NEW PULL', 'label': '새 등 루틴'})
+                    revised.append({'id': 'DAY OFF', 'label': '쉬는 날', 'body': '휴식', 'note': '', 'exercises': []})
+                    with store.connect() as conn:
+                        conn.execute('INSERT INTO workout_private_routines (owner, version, routines, note) VALUES (%s, 1, %s, %s)',
+                                     (owner, Jsonb(revised), 'synthetic config'))
+                        conn.execute('INSERT INTO workout_private_records VALUES (%s, %s, %s, %s, %s, %s), '
+                                     '(%s, %s, %s, %s, %s, %s), (%s, %s, %s, %s, %s, %s)', (
+                            owner, '2027-01-01', '합성 이관 1', 'PULL A', '', Jsonb({'source': 'drive-import'}),
+                            owner, '2027-01-01', '합성 이관 2', '등 + 이두', '', Jsonb({'source': 'drive-import'}),
+                            owner, '2027-01-01', '합성 이관 3', 'drive-import', '', Jsonb({'source': 'drive-import'}),
+                        ))
+                    before = snapshot()
+                    sql_calls = []
+                    execute = psycopg.Connection.execute
+
+                    def track(connection, sql, params=None, **kwargs):
+                        if 'workout_private_records' in sql:
+                            sql_calls.append((sql, params))
+                        return execute(connection, sql, params, **kwargs)
+
+                    arguments = {'routine': 'PULL A'}
+                    with patch('backend.service.datetime', wraps=datetime) as clock:
+                        clock.now.side_effect = lambda tz: datetime(2026, 12, 31, 14, 59, tzinfo=timezone.utc).astimezone(tz)
+                        yesterday = await call('open_workout', arguments)
+                        self.assertEqual(yesterday['date'], '2026-12-31')
+                        self.assertEqual(next(r for r in yesterday['routines'] if r['id'] == 'PULL A')['days_since_last_workout'], 0)
+
+                        clock.now.side_effect = lambda tz: datetime(2026, 12, 31, 15, 0, tzinfo=timezone.utc).astimezone(tz)
+                        with patch.object(psycopg.Connection, 'execute', track):
+                            current = await call('open_workout', arguments)
+                        self.assertEqual(len(sql_calls), 1)
+                        sql, params = sql_calls[0]
+                        self.assertIn('GROUP BY routine', sql)
+                        self.assertIn('MAX(workout_date)', sql)
+                        self.assertIn(owner, params)
+                        self.assertNotIn(owner, sql)
+                        self.assertEqual((current['date'], current['requested']), ('2027-01-01', 'PULL A'))
+                        dates = {r['id']: (r['last_workout_date'], r['days_since_last_workout'], r['last_workout_status'])
+                                 for r in current['routines']}
+                        self.assertEqual(dates['PULL A'], ('2026-12-31', 1, 'recorded'))
+                        self.assertEqual(dates['PULL B'], ('2026-12-30', 2, 'recorded'))
+                        self.assertEqual(dates['NEW PULL'], (None, None, 'no_history'))
+                        self.assertEqual(dates['DAY OFF'], (None, None, 'rest'))
+                        self.assertEqual(dates['REST'], (None, None, 'rest'))
+                        self.assertEqual([r['id'] for r in current['routines']], [r['id'] for r in revised])
+
+                        for account in accounts:
+                            web_result = await call('open_workout', arguments, account)
+                            headers = {'Authorization': f'Bearer oauth-{account}'}
+                            async with httpx.AsyncClient(transport=transport, headers=headers) as http:
+                                async with streamable_http_client(RESOURCE, http_client=http) as (read, write, _):
+                                    async with ClientSession(read, write) as session:
+                                        await session.initialize()
+                                        tool = next(t for t in (await session.list_tools()).tools if t.name == 'open_workout')
+                                        self.assertTrue(tool.annotations.readOnlyHint)
+                                        self.assertEqual(set(tool.inputSchema['properties']), {'routine'})
+                                        self.assertEqual(tool.meta['ui']['resourceUri'], 'ui://workout/v1.html')
+                                        result = await session.call_tool('open_workout', arguments)
+                                        self.assertEqual(result.structuredContent, web_result)
+                            date = next(r['last_workout_date'] for r in web_result['routines'] if r['id'] == 'PULL A')
+                            self.assertEqual(date, '2026-12-31' if account == accounts[0] else '2026-12-29')
+                    self.assertEqual((await web.post('/api/tool', json={'name': 'open_workout'})).status_code, 401)
+                    self.assertEqual((await web.post(RESOURCE, json={'method': 'tools/call', 'params': {'name': 'open_workout'}})).status_code, 401)
+                    self.assertEqual(snapshot(), before)
+
+        asyncio.run(exercise())
+
     def test_web_and_chatgpt_see_the_same_records(self):
         from mcp import ClientSession
         from mcp.client.streamable_http import streamable_http_client

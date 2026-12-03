@@ -1,4 +1,5 @@
 """Browser regression; run with pytest and playwright installed, Chromium available."""
+import json
 import os
 import re
 from copy import deepcopy
@@ -74,7 +75,7 @@ def workout_browser():
             ('/usr/bin/chromium' if Path('/usr/bin/chromium').exists() else None), args=['--no-sandbox'],
         )
 
-        def new_page(service, width=393):
+        def new_page(service, width=393, **options):
             def bridge(_source, request):
                 name = request['name']
                 arguments = request.get('arguments', {})
@@ -83,7 +84,7 @@ def workout_browser():
                     if name in faults:
                         return {'structuredContent': faults.pop(name)(arguments)}
                     if name == 'open_workout':
-                        return {'structuredContent': {**service.open(), 'date': DAY}}
+                        return {'structuredContent': {**service.open(arguments.get('routine')), 'date': DAY}}
                     method = {'get_routine': 'routine', 'get_draft': 'draft', 'save_draft': 'save_draft',
                               'prepare_save': 'prepare', 'commit_save': 'commit',
                               'get_progress': 'progress'}[name]
@@ -92,7 +93,7 @@ def workout_browser():
                     return {'isError': True, 'content': [{'text': str(error)}]}
 
             page = browser.new_page(viewport={'width': width, 'height': 852},
-                                    is_mobile=width == 393, has_touch=width == 393)
+                                    is_mobile=width == 393, has_touch=width == 393, **options)
             page.expose_binding('testTool', bridge)
             return page
 
@@ -134,6 +135,7 @@ def hosted_routine(monkeypatch):
         pytest.skip('requires isolated test Postgres')
     owner = uuid4().hex
     monkeypatch.setattr('backend.postgres_store.owner_key', lambda: owner)
+    monkeypatch.setattr('backend.neon_service.today', lambda: DAY)
     store = PostgresWorkoutStore(dsn)
     store.initialize()
     service = NeonWorkoutService(store)
@@ -442,6 +444,7 @@ def test_progress_navigation_waits_for_draft_conflict_recovery(hosted_routine, w
     page.locator('#copy').click()
     expect(page.locator('#backup')).to_have_value(re.compile('복사할 로컬 메모'))
     assert not any(item['name'] == 'get_progress' for item in calls)
+    assert [item['name'] for item in calls].count('open_workout') == 1
     assert service.draft(PULL_KEY)['data']['memo'] == '다른 화면'
 
 
@@ -540,6 +543,168 @@ def test_web_account_change_preserves_unsaved_draft(web_account_page, conflict):
             page.locator('#retryDraft').click()
         saved(page)
         assert service.draft(PULL_KEY)['data']['memo'] == '아직 자동 저장되지 않은 메모'
+
+
+def seed_last_workout(service, day):
+    payload = {'routine': 'PULL A', 'date': day, 'records': [
+        {'name': '티바로우', 'sets': [{'weight': '30', 'reps': '10', 'unit': 'kg'}]},
+    ]}
+    assert service.commit(service.prepare(payload)['token'])['state'] == 'verified'
+
+
+def mount_mcp_widget(page, requested=None):
+    host = '''<style>body{margin:0}iframe{width:100%;height:820px;border:0}</style>
+    <iframe title="운동"></iframe><script>
+    const frame=document.querySelector('iframe');
+    addEventListener('message',async event=>{
+      const widget=frame.contentWindow;
+      if(event.source!==widget || event.origin!=='https://widget.test') return;
+      const send=payload=>widget.postMessage({jsonrpc:'2.0',...payload},event.origin);
+      const {id,method,params}=event.data;
+      const notify=params=>send({method:'ui/notifications/tool-result',params});
+      if(method==='ui/initialize') send({id,result:{protocolVersion:'2026-01-26',hostInfo:{name:'test-host',version:'1'}}});
+      if(method==='ui/notifications/initialized') {
+        const result=await testTool({name:'open_workout',arguments:{routine:INITIAL_ROUTINE}});
+        notify(result);
+        notify(result);
+      }
+      if(method==='tools/call') {
+        const result=await testTool(params);
+        send({id,result});
+        if(params.name==='open_workout') notify(result);
+      }
+    });
+    frame.src='https://widget.test/';</script>'''
+    page.route('https://host.test/', lambda route: route.fulfill(content_type='text/html', body=host.replace(
+        'INITIAL_ROUTINE', json.dumps(requested))))
+    page.route('https://widget.test/', lambda route: route.fulfill(
+        content_type='text/html', body=(ROOT / 'frontend/widget.html').read_text()))
+    page.goto('https://host.test/')
+    return page.frame_locator('iframe')
+
+
+@pytest.mark.parametrize('width', [393, 1280])
+@pytest.mark.parametrize('color', ['light', 'dark'])
+@pytest.mark.parametrize('hosted_widget', [False, True], ids=['web', 'mcp'])
+def test_last_workout_choices_refresh_after_progress_and_confirmed_save(
+        hosted_routine, workout_browser, width, color, hosted_widget):
+    service = hosted_routine
+    seed_last_workout(service, '2026-11-27')
+    new_page, html, calls, _ = workout_browser
+    page = new_page(service, width, color_scheme=color, timezone_id='America/Los_Angeles')
+    if hosted_widget:
+        ui = mount_mcp_widget(page)
+    else:
+        page.set_content(html)
+        ui = page
+
+    pull = ui.get_by_role('button', name='등 A · PULL A')
+    expect(pull).to_contain_text('3일 전')
+    expect(pull).to_contain_text('마지막 운동: 2026-11-27')
+    expect(ui.get_by_role('button', name='등 B · PULL B')).to_contain_text('기록 없음')
+    expect(ui.get_by_role('button', name='휴식 · REST')).to_have_text('휴식 · REST')
+    choices = ui.locator('#choices > button')
+    labels = ['가슴 · PUSH A', '어깨 · PUSH B', '등 A · PULL A', '등 B · PULL B', '하체 · LEG', '휴식 · REST']
+    expect(choices).to_have_text([re.compile('^' + re.escape(label)) for label in labels])
+    first, second, third = [choices.nth(i).bounding_box() for i in range(3)]
+    assert first['y'] == second['y'] and third['y'] > first['y']
+    assert pull.evaluate('b => b.scrollWidth <= b.clientWidth')
+
+    ui.locator('#openProgress').click()
+    expect(ui.locator('#progressList')).to_contain_text('티바로우')
+    seed_last_workout(service, '2026-11-29')
+    ui.locator('#progressBack').click()
+    expect(pull).to_contain_text('어제')
+    expect(pull).to_contain_text('마지막 운동: 2026-11-29')
+
+    for day, expected in [('2026-11-28', '2026-11-29'), (DAY, DAY)]:
+        pull.click()
+        expect(ui.locator('#session')).to_be_visible()
+        if day != DAY:
+            ui.locator('#date').fill(day)
+            expect(ui.locator('#date')).to_be_enabled()
+        card = ui.locator('#exercises .card').filter(has=ui.get_by_role('heading', name='티바로우', exact=True))
+        card.get_by_role('checkbox').check()
+        ui.locator('#prepare').click()
+        ui.locator('#commit').click()
+        expect(ui.get_by_role('heading', name='저장 완료')).to_be_visible()
+        ui.get_by_role('button', name='다른 루틴 기록하기').click()
+        expect(pull).to_contain_text(f'마지막 운동: {expected}')
+    expect(pull).to_contain_text('오늘')
+    assert len([request for request in calls if request['name'] == 'open_workout']) == 4
+
+
+def test_last_workout_refresh_does_not_repeat_requested_selection(hosted_routine, workout_browser):
+    new_page, _, calls, faults = workout_browser
+    ui = mount_mcp_widget(new_page(hosted_routine), requested='PULL A')
+    expect(ui.locator('#session')).to_be_visible()
+    ui.locator('#memo').fill('유지할 초안')
+    faults['open_workout'] = lambda _: hosted_routine.open('PULL A')
+    ui.locator('#back').click()
+    expect(ui.get_by_role('button', name='등 A · PULL A')).to_contain_text('기록 없음')
+    assert [request['name'] for request in calls].count('get_routine') == 1
+    assert hosted_routine.draft(PULL_KEY)['data']['memo'] == '유지할 초안'
+
+
+def test_last_workout_refresh_failure_preserves_choices_and_recovers(hosted_routine, workout_browser):
+    seed_last_workout(hosted_routine, '2026-11-27')
+    new_page, html, _, faults = workout_browser
+    page = new_page(hosted_routine)
+    page.set_content(html)
+    pull = page.get_by_role('button', name='등 A · PULL A')
+    expect(pull).to_contain_text('마지막 운동: 2026-11-27')
+    pull.click()
+    expect(page.locator('#session')).to_be_visible()
+    faults['open_workout'] = lambda _: {'state': 'error', 'error': '합성 조회 실패'}
+    page.locator('#back').click()
+    expect(pull).to_contain_text('조회 실패')
+    expect(pull).not_to_contain_text('2026-11-27')
+    expect(page.get_by_role('button', name='휴식 · REST')).to_have_text('휴식 · REST')
+    pull.click()
+    expect(page.locator('#session')).to_be_visible()
+    page.locator('#back').click()
+    expect(pull).to_contain_text('마지막 운동: 2026-11-27')
+
+
+@pytest.mark.parametrize('old_status', [200, 401])
+def test_last_workout_ignores_response_from_previous_web_session(web_account_page, old_status):
+    page, service = web_account_page
+    seed_last_workout(service, '2026-11-27')
+    page.locator('#openProgress').click()
+    expect(page.locator('#progressList')).to_contain_text('티바로우')
+    page.evaluate('''status => {
+      const fetch = window.fetch;
+      window.holdWorkoutLookup = () => new Promise(resolve => {
+        window.finishOldWorkoutLookup = () => resolve({ok: status===200, status, json: async () => ({
+          structuredContent:{mode:'neon-demo',date:'2026-11-30',routines:[{
+            id:'PULL A',label:'이전 세션 루틴',last_workout_status:'recorded',
+            last_workout_date:'2026-11-20',days_since_last_workout:10,
+          }]},
+        })});
+      });
+      window.fetch = (url, options) => {
+        if(JSON.parse(options.body).name==='open_workout' && window.holdWorkoutLookup) {
+          const hold = window.holdWorkoutLookup;
+          window.holdWorkoutLookup = null;
+          return hold();
+        }
+        return fetch(url, options);
+      };
+    }''', old_status)
+    page.locator('#progressBack').click()
+    page.wait_for_function('typeof window.finishOldWorkoutLookup === "function"')
+    page.evaluate('window.switchWorkoutAccount(null)')
+    expect(page.locator('#selector')).to_be_hidden()
+    page.evaluate("window.switchWorkoutAccount('synthetic-a')")
+    pull = page.get_by_role('button', name='등 A · PULL A')
+    expect(pull).to_contain_text('마지막 운동: 2026-11-27')
+    page.evaluate('''async () => {
+      window.finishOldWorkoutLookup();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }''')
+    expect(page.locator('#selector')).to_be_visible()
+    expect(pull).to_contain_text('마지막 운동: 2026-11-27')
+    expect(page.locator('#choices')).not_to_contain_text('이전 세션 루틴')
 
 
 def test_routine_change_while_editor_open_requires_new_preview(routine_editor):

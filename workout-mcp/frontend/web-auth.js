@@ -6,6 +6,7 @@ window.workoutWeb = (() => {
   let activeUserId = null;
   let epoch = 0;
   let hasPendingDraft = () => false;
+  let onSessionVisibility = () => {};
   const draftRecovery = '저장되지 않은 임시 기록이 이 탭에 있습니다. 기존 계정으로 다시 로그인해 저장하거나 복사하세요.';
   const ready = new Promise(resolve => { resolveReady = resolve; });
   const style = document.createElement('style');
@@ -31,9 +32,14 @@ window.workoutWeb = (() => {
   function unmountSignIn() {
     if (mounted) { window.Clerk.unmountSignIn(mounted); mounted = null; }
   }
+  function protectWorkout(hidden) {
+    const visibilityChanged = document.body.classList.contains('signed-out') !== hidden;
+    document.body.classList.toggle('signed-out', hidden);
+    if (visibilityChanged) onSessionVisibility(!hidden);
+  }
   function showOtherAccount() {
     changeActiveUser(null);
-    document.body.classList.add('signed-out');
+    protectWorkout(true);
     byId('webAccount').hidden = true;
     if (!hasPendingDraft()) {
       location.reload();
@@ -52,7 +58,7 @@ window.workoutWeb = (() => {
     displayedUserId = userId;
     changeActiveUser(userId);
     unmountSignIn();
-    document.body.classList.remove('signed-out');
+    protectWorkout(false);
     byId('webUser').textContent = window.Clerk.user?.primaryEmailAddress?.emailAddress || '로그인됨';
     byId('webAccount').hidden = false;
     byId('webAuthStatus').textContent = '';
@@ -63,7 +69,7 @@ window.workoutWeb = (() => {
     const userId = window.Clerk?.user?.id;
     if (window.Clerk?.session && displayedUserId && userId && userId !== displayedUserId) return showOtherAccount();
     changeActiveUser(null);
-    document.body.classList.add('signed-out');
+    protectWorkout(true);
     byId('webAccount').hidden = true;
     byId('webAuthStatus').textContent = hasPendingDraft() ? draftRecovery : message;
     if (!mounted && window.Clerk?.loaded) { mounted = byId('webSignIn'); window.Clerk.mountSignIn(mounted); }
@@ -97,6 +103,7 @@ window.workoutWeb = (() => {
     endpoint: '/api/tool',
     sessionEpoch: () => epoch,
     setDraftGuard: check => { hasPendingDraft = check; },
+    setSessionVisibilityListener: listener => { onSessionVisibility = listener; },
     token: async () => {
       const session = window.Clerk?.session;
       return session && window.Clerk.user?.id === displayedUserId ? session.getToken() : null;
