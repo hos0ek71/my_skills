@@ -443,4 +443,43 @@ class SharedAccountTest(unittest.TestCase):
                         self.assertEqual(other_result.structuredContent, stranger)
                     self.assertEqual(snapshot(), before)
 
+                    async with chatgpt(transport, subject) as session:
+                        listed = (await session.call_tool('list_routines', {})).structuredContent
+                        routine_id, exercise_name = 'PULL B', '하이로우'
+                        configured = next(r for r in listed['routines'] if r['id'] == routine_id)
+                        entry = next(e for e in configured['exercises'] if e['name'] == exercise_name)
+                        configured['exercises'].append({**entry, 'name': '라이프 피트니스 하이로우'})
+                        proposed = await session.call_tool('propose_routine_change', {'routines': listed['routines']})
+                        self.assertEqual(proposed.structuredContent['state'], 'proposed')
+                        self.assertTrue(any('라이프 피트니스' in line for line in proposed.structuredContent['lines']))
+                        await session.call_tool('apply_routine_change', {'token': proposed.structuredContent['token']})
+
+                        configured = next(r for r in proposed.structuredContent['routines'] if r['id'] == routine_id)
+                        grouped = next(e for e in configured['exercises'] if e['name'] == exercise_name)
+                        slot, option = grouped['slot_id'], grouped['default_equipment_id']
+                        workout_date = '2026-11-29'
+                        key = f'v1:{routine_id}:{workout_date}'
+                        selection = uuid4().hex
+                        sets = [{'id': uuid4().hex, 'weight': '25', 'reps': '9', 'unit': 'kg', 'active': True}]
+                        draft_data = {'date': workout_date, 'routine': routine_id, 'records': [{
+                            'name': exercise_name, 'slot_id': slot, 'selected_equipment_id': option,
+                            'selection_id': selection, 'equipment_drafts': {option: {'done': True, 'sets': sets}},
+                        }]}
+                        await call('save_draft', {'id': key, 'revision': 0, 'data': draft_data})
+                        workout = {**draft_data, 'draft': {'id': key, 'revision': 1}, 'records': [{
+                            'name': exercise_name, 'slot_id': slot, 'equipment_id': option,
+                            'selection_id': selection, 'sets': sets,
+                        }]}
+                        new_preview = await call('prepare_save', {'payload': workout})
+                        cross_account = await call('commit_save', {'token': new_preview['token']}, other)
+                        self.assertEqual(cross_account['state'], 'error')
+                        confirmed = await session.call_tool('commit_save', {'token': new_preview['token']})
+                        self.assertEqual(confirmed.structuredContent['state'], 'verified')
+                        lookup = {'slot_id': slot, 'equipment_id': option}
+                        from_web = await call('get_progress', lookup)
+                        from_mcp = await session.call_tool('get_progress', lookup)
+                        self.assertEqual(from_web, from_mcp.structuredContent)
+                        self.assertEqual(from_web['exercise']['sessions'][0]['date'], workout_date)
+                        self.assertEqual((await call('get_progress', lookup, other))['state'], 'error')
+
         asyncio.run(exercise())

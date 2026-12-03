@@ -3,6 +3,8 @@ window.workoutWeb = (() => {
   let resolveReady;
   let mounted = null;
   let displayedUserId;
+  let activeUserId = null;
+  let epoch = 0;
   let hasPendingDraft = () => false;
   let onSessionVisibility = () => {};
   const draftRecovery = '저장되지 않은 임시 기록이 이 탭에 있습니다. 기존 계정으로 다시 로그인해 저장하거나 복사하세요.';
@@ -36,6 +38,7 @@ window.workoutWeb = (() => {
     if (visibilityChanged) onSessionVisibility(!hidden);
   }
   function showOtherAccount() {
+    changeActiveUser(null);
     protectWorkout(true);
     byId('webAccount').hidden = true;
     if (!hasPendingDraft()) {
@@ -53,6 +56,7 @@ window.workoutWeb = (() => {
     if (!userId) return showSignIn('기록을 보려면 로그인하세요.');
     if (displayedUserId && displayedUserId !== userId) return showOtherAccount();
     displayedUserId = userId;
+    changeActiveUser(userId);
     unmountSignIn();
     protectWorkout(false);
     byId('webUser').textContent = window.Clerk.user?.primaryEmailAddress?.emailAddress || '로그인됨';
@@ -64,10 +68,17 @@ window.workoutWeb = (() => {
     shell();
     const userId = window.Clerk?.user?.id;
     if (window.Clerk?.session && displayedUserId && userId && userId !== displayedUserId) return showOtherAccount();
+    changeActiveUser(null);
     protectWorkout(true);
     byId('webAccount').hidden = true;
     byId('webAuthStatus').textContent = hasPendingDraft() ? draftRecovery : message;
     if (!mounted && window.Clerk?.loaded) { mounted = byId('webSignIn'); window.Clerk.mountSignIn(mounted); }
+  }
+
+  function changeActiveUser(userId) {
+    if (userId === activeUserId) return;
+    activeUserId = userId;
+    epoch++;
   }
 
   window.addEventListener('load', async () => {
@@ -90,6 +101,7 @@ window.workoutWeb = (() => {
   return {
     ready,
     endpoint: '/api/tool',
+    sessionEpoch: () => epoch,
     setDraftGuard: check => { hasPendingDraft = check; },
     setSessionVisibilityListener: listener => { onSessionVisibility = listener; },
     token: async () => {

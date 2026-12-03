@@ -255,11 +255,22 @@ Clerk의 Invite-only 설정에서 다른 사용자를 추가할 때는 대시보
 | --- | --- | --- |
 | `workout_private_drafts` | owner, id | 초안 JSON, revision |
 | `workout_private_records` | owner, workout_date, exercise | 확정 기록(routine, memo, record JSONB) |
+| `workout_private_equipment_records` | owner, workout_date, slot_id, equipment_id | 기구가 지정된 확정 기록과 확정 시각. 기존 행은 기존 테이블에 보존한다. |
 | `workout_private_confirmations` | owner, token | 저장 확인 토큰, 미리보기, 결과 |
 | `workout_private_routines` | owner, version | 적용된 루틴 전체(JSONB), 메모. 행이 없으면 기본 루틴(버전 0) |
 | `workout_private_routine_proposals` | owner, token | 루틴 변경 제안, 기준 버전, 변경 요약, 적용 버전 |
 
 `record`는 `name`, `text`, `weight`(세트별로 다르면 `null`), `weights`(세트별 중량), `reps`, `unit`, `bodyweight`를 가진다. 이관한 기록은 `source: "drive-import"`, `source_cell`도 가진다. `owner`는 `sha256(JSON[발급자, 사용자 ID])`다.
+
+### 기구별 운동
+
+기존 루틴을 조회한 뒤 `너틸러스 하이로우` 같은 이름과 기존 슬롯과 같은 목표를 가진 일반 종목 행을 전체 루틴 제안에 추가한다. 서버가 유일하게 일치하는 현재 슬롯에 옵션을 붙여 미리보기를 만든다. 지원하는 운동은 하이로우(High Row)와 랫풀다운(Lat Pulldown)이며, 기구는 라이프 피트니스(Life Fitness)와 너틸러스(Nautilus)다. 브랜드를 앞이나 뒤에 붙이거나 `High Row (Nautilus)`처럼 쓸 수 있다. 기구나 슬롯이 모호하거나 목표가 다르면 제안의 확인 안내를 본 뒤 다시 요청한다.
+
+기존 세트·반복·휴식과 버전을 보존하고, 사용자가 미리보기를 확인한 뒤 적용한다. 직접 옵션을 편집할 때 `list_routines`의 `equipment_presets` 예시를 사용할 수 있다. 이전 버전 구성으로 돌아가려면 해당 버전을 조회한 뒤 `restore_routines` 전체를 변경 없이 제안한다. 과거와 같은 구성을 일반 종목 추가로 제안하면 자동 그룹화 규칙을 적용한다. 이름에 브랜드가 있던 확정 기록과 초안도 원래 이름의 기구 미지정 데이터로 남는다.
+
+카드에서 기구를 바꾸면 해당 기구의 초안, 최근값과 목표를 표시한다. 동일 날짜의 두 기구는 슬롯별로 별도의 미리보기를 통해 저장한다. `get_progress(slot_id="pull-b-high-row", equipment_id="life-fitness")`는 기구 이력 상세를, `equipment_id="unspecified"`는 같은 슬롯의 기구 미지정 과거 이력을 읽는다.
+
+되돌리기 호환 빌드는 `WORKOUT_EQUIPMENT_READ_ONLY=yes`로 기구 슬롯의 초안·확정 및 옵션 변경 쓰기를 차단한다. 일반 운동, 이미 완료된 토큰의 재조회와 보관된 기구 이력은 계속 사용할 수 있다. 운영에서 새 테이블 적용과 계정별 옵션 활성화는 별도 승인을 받는다. [승인 명세와 구 런타임 제한](../docs/tasks/workout-equipment-variants.md#배포롤백과-확정-결정)
 
 ### Drive 기록 이관 (`scripts/import_drive.py`)
 

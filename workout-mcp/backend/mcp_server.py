@@ -20,7 +20,9 @@ INSTRUCTIONS = (
     'list_routines로 현재 루틴 전체와 기록된 종목 이름(known_exercises)을 확인하고, 바뀐 결과의 루틴 전체를 '
     'propose_routine_change로 제출해 lines와 warnings를 사용자에게 그대로 보여 준다. 사용자가 명시적으로 '
     '확인한 뒤에만 apply_routine_change를 호출한다. 같은 운동은 known_exercises의 이름을 글자 그대로 써야 '
-    '지난 기록과 다음 목표가 이어진다. 되돌리기는 list_routines(version=N)의 routines를 다시 제안한다.'
+    '지난 기록과 다음 목표가 이어진다. 기구를 추가할 때는 브랜드와 운동 이름이 있는 일반 종목 행을 보낸다. '
+    '자동 연결 여부는 서버의 lines와 warnings를 확인한다. 이전 버전으로 되돌릴 때는 list_routines(version=N)의 '
+    'restore_routines 전체를 변경 없이 다시 제안한다.'
 )
 
 
@@ -99,15 +101,20 @@ def create_server(
         register_routine_tools(server, service)
     if hasattr(service, 'progress'):
         @server.tool(annotations=read_only)
-        def get_progress(exercise: str | None = None) -> dict[str, Any]:
+        def get_progress(exercise: str | None = None, slot_id: str | None = None,
+                         equipment_id: str | None = None) -> dict[str, Any]:
             """종목별 점진적 과부하 진행 상황을 조회합니다.
 
             기준: 같은 중량에서 목표 세트 총 반복수. 직전 중량에서 모든 세트가 범위 상단에 닿은 뒤
             새 중량에서 모든 세트가 하단 이상이면 '증량 달성'으로 따로 봅니다.
             exercise가 없으면 현재 루틴의 모든 종목 상태(status, latest, spark)를, 있으면 그 종목의
             날짜별 기록(sessions)까지 돌려줍니다. 상태 판정 기준값은 앱 기본값이며 근성장을 직접 측정하지 않습니다.
+            기구별 상세는 exercise 대신 slot_id와 equipment_id를 함께 보내세요.
+            해당 슬롯의 기존 미지정 기록은 equipment_id="unspecified"로 조회합니다.
             """
-            return _invoke(service.progress, exercise)
+            if slot_id is None and equipment_id is None:
+                return _invoke(service.progress, exercise)
+            return _invoke(service.progress, exercise, slot_id, equipment_id)
 
     return server
 
@@ -121,7 +128,8 @@ def register_routine_tools(server: FastMCP, service) -> None:
 
         결과: version(현재 버전), routines(표시 순서대로 루틴 배열), known_exercises(지금까지 기록한 종목 이름),
         history(최근 버전 목록, version 0은 기본 루틴), limits(입력 제한).
-        version을 주면 그 버전의 루틴을 돌려줍니다(되돌리기용). 루틴을 바꾸기 전에 반드시 먼저 호출하세요.
+        version을 주면 그 버전의 루틴을 돌려줍니다. 이전 버전으로 되돌릴 때는 restore_routines 전체를
+        변경 없이 제안에 사용하세요. 루틴을 바꾸기 전에 반드시 먼저 호출하세요.
         """
         return _invoke(service.list_routines, version)
 
@@ -133,6 +141,10 @@ def register_routine_tools(server: FastMCP, service) -> None:
         각 루틴: {"id": "UPPER A", "label": "상체 A", "body": "가슴 + 등", "note": "",
         "exercises": [{"name": "벤치프레스", "sets": 3, "reps_min": 8, "reps_max": 12, "rest_seconds": 150}]}.
         sets 1~5, reps 1~100, rest_seconds 15~600, 휴식일은 exercises를 비웁니다.
+        기구 추가는 예를 들어 '너틸러스 하이로우'를 일반 종목 행으로 넣고 기존 운동과 같은 목표를 보내세요.
+        하이로우·랫풀다운과 라이프 피트니스·너틸러스는 서버가 기존 슬롯의 옵션으로 제안하며
+        모호함이 있으면 확인할 내용을 반환합니다. 명시 편집에서는 slot_id와 legacy_name을 유지하세요.
+        옵션을 모두 끄는 경우 equipment_options를 빈 목록으로 명시합니다.
         같은 운동은 list_routines의 known_exercises 이름을 글자 그대로 써야 지난 기록이 이어집니다.
         결과의 lines(변경 내용)와 warnings(기록 연결 경고)를 사용자에게 보여 주고 확인을 받으세요.
         """
