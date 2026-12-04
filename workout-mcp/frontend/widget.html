@@ -502,6 +502,7 @@ async function refreshChoices() {
     if (!isCurrent()) return;
     if (!Array.isArray(choices?.routines)) throw Error('루틴 목록을 읽지 못했습니다.');
     applyChoices(choices);
+    return true;
   } catch (error) {
     if (!isCurrent()) return;
     if (initial) setChoiceHistoryText('조회 실패');
@@ -665,8 +666,9 @@ $('date').onchange=async () => {
   else $('date').value=store.date;
 };
 function lockForSave(locked){$('editor').disabled=locked;$('date').disabled=locked;$('back').disabled=locked}
-async function refreshPlanForPreview() {
-  const nextPlan=await call('get_routine',{routine:store.routine});
+async function refreshPlanForPreview(isCurrent=()=>true) {
+  const nextPlan=await call('get_routine',{routine:store.routine},isCurrent);
+  if (!isCurrent() || nextPlan.routine!==store.routine) throw Error('현재 루틴을 다시 확인해 주세요.');
   if (JSON.stringify(nextPlan)!==JSON.stringify(plan)) {
     const signature=current=>current.exercises.map(exercise=>[
       exercise.name,exercise.display_name,exercise.slot_id,exercise.default_equipment_id,
@@ -686,6 +688,54 @@ async function refreshPlanForPreview() {
   if (!plan.source_verified) throw Error('최신 운동 기록을 확인할 수 없습니다.');
   return false;
 }
+// The web chat uses the same editor lock, draft queue and plan merge as workout saves.
+async function syncAgentRoutine(confirm,isCurrent) {
+  if (busy) return {editor:'busy'};
+  busy=true;
+  lockEditor(true);
+  const savedGeneration=generation;
+  const current=()=>savedGeneration===generation && isCurrent();
+  let reply;
+  try {
+    if (confirm) {
+      try { await flush(); }
+      catch (_) { return {editor:'draft_failed'}; }
+      if (!current()) return {};
+      reply=await confirm();
+      if (!current() || reply.state!=='applied') return {reply};
+    }
+    if (!current()) return {};
+    token=null;
+    $('confirmation').hidden=true;
+    $('confirmedSummary').textContent='';
+    $('saveStatus').textContent='';
+    try {
+      if (store) {
+        await refreshPlanForPreview(current);
+        if (!current()) return {reply};
+        $('progressView').hidden=true;
+        $('progressBack').hidden=false;
+        $('session').hidden=false;
+      } else {
+        $('progressView').hidden=true;
+        $('progressDetail').replaceChildren();
+        $('progressList').replaceChildren();
+        $('selector').hidden=false;
+        if (!await refreshChoices()) return {reply, refreshFailed:true};
+      }
+    } catch (_) {
+      return {reply, refreshFailed:true};
+    }
+    return {reply};
+  } finally {
+    busy=false;
+    lockEditor(false);
+    if (store) renderSummary();
+    $('selector').querySelectorAll('button').forEach(button=>button.disabled=false);
+  }
+}
+if (window.workoutWeb) window.workoutWeb.agentWorkout={syncRoutine:syncAgentRoutine,renderProgress:renderProgressDetail};
+
 async function prepareSave(){
   if(busy)return;
   token=null;$('confirmation').hidden=true;

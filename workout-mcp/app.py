@@ -11,6 +11,9 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
+from backend.agent_engine import AgentEngine
+from backend.agent_routes import add_agent_routes, agent_error
+from backend.agent_tools import ToolExecutor
 from backend.mcp_server import create_server
 from backend.oauth import OAuthTokenVerifier
 from backend.neon_service import NeonWorkoutService
@@ -19,7 +22,8 @@ from backend.web import SessionTokenVerifier, add_web_routes, publishable_key_fo
 
 
 def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=None,
-               session_verifier=None, publishable_key=None, session_audience=None, equipment_read_only=False):
+               session_verifier=None, publishable_key=None, session_audience=None, equipment_read_only=False,
+               agent_enabled=False, agent_provider=None, agent_public_messages=()):
     resource = urlsplit(resource_url)
     if (resource.scheme != 'https' or not resource.hostname or resource.path != '/mcp'
             or resource.username or resource.query or resource.fragment):
@@ -39,6 +43,8 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
         session_verifier = session_verifier or SessionTokenVerifier(issuer, [origin], keys, audience=session_audience)
     store = PostgresWorkoutStore(dsn, equipment_read_only=equipment_read_only)
     service = NeonWorkoutService(store)
+    # A2 enables the UI only in explicitly composed synthetic test applications.
+    chat_available = agent_enabled and agent_provider is not None and bool(agent_public_messages)
     required_scopes = ['profile']
     mcp = create_server(
         service, token_verifier=token_verifier,
@@ -71,6 +77,16 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
 
     @api.middleware('http')
     async def prevent_draft_caching(request, call_next):
+        if request.url.path.startswith('/api/agent/'):
+            if not chat_available:
+                return (agent_error('agent_not_configured', 503) if agent_enabled else
+                        agent_error('agent_disabled', 404))
+            try:
+                response = await call_next(request)
+            except Exception:
+                return agent_error('agent_unavailable', 503)
+            response.headers['Cache-Control'] = 'no-store'
+            return response
         response = await call_next(request)
         if request.url.path == '/mcp':
             response.headers['Cache-Control'] = 'no-store'
@@ -78,8 +94,11 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
 
     add_web_routes(
         api, service, issuer=issuer, origin=origin, verifier=session_verifier,
-        publishable_key=publishable_key or publishable_key_for(issuer),
+        publishable_key=publishable_key or publishable_key_for(issuer), agent_enabled=chat_available,
     )
+    if chat_available:
+        engine = AgentEngine(agent_provider, ToolExecutor(service), agent_public_messages)
+        add_agent_routes(api, engine, service, session_verifier, origin)
     api.mount('/', mcp_app)
     return api
 
@@ -93,6 +112,7 @@ def from_environment():
             publishable_key=os.getenv('WORKOUT_CLERK_PUBLISHABLE_KEY'),
             session_audience=os.getenv('WORKOUT_CLERK_SESSION_AUDIENCE') or None,
             equipment_read_only=os.getenv('WORKOUT_EQUIPMENT_READ_ONLY') == 'yes',
+            agent_enabled=os.getenv('WORKOUT_AGENT_ENABLED') == 'yes',
         )
 
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
