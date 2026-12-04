@@ -29,6 +29,13 @@ CHANGE_EVIDENCE = {
     'update_targets': r'목표|휴식',
     'restore_previous': r'복원|되돌|돌아',
 }
+# Validate only the model-selected read against the scope expressed in the public request.
+READ_EVIDENCE = {
+    'open_workout': r'오늘[^.!?]*운동\s*루틴|루틴[^.!?]*마지막\s*(?:운동|으로\s*수행)',
+    'list_routines': r'(?:전체|모든)\s*(?:운동\s*)?루틴|루틴\s*(?:전부|전체)',
+    'get_routine': r'종목[^.!?]*?(?:있는지|구성|목록)|구성(?:을|이)?\s*(?:알려|보여|어떻게)',
+    'get_progress': r'기록|진행\s*상황|정체|추세|늘(?:었|고)',
+}
 RANGES = {key: LIMITS['reps'] for key in ('rep_min', 'rep_max')}
 RANGES.update(sets=LIMITS['sets'], position=(1, LIMITS['exercises_per_routine']),
               rest_seconds=LIMITS['rest_seconds'])
@@ -111,10 +118,12 @@ def _ground_change(message, action):
 
 
 def _ground(message, calls):
-    """Verify evidence for the proposed action and its explicit targets and values."""
+    """Verify evidence for every selected operation and its explicit targets and values."""
     for name, args in calls:
         if name == CHANGE:
             _ground_change(message, args['action'])
+        elif not re.search(READ_EVIDENCE[name], message):
+            raise ClarificationNeeded
         for key, value in args.items():
             if key == 'action':
                 continue

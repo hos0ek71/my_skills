@@ -12,6 +12,7 @@ import ssl
 import sys
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import httpx
@@ -31,7 +32,7 @@ from backend.agent_provider import CloudflareProvider
 from backend.agent_routes import create_isolated_agent_app
 from backend.agent_tools import ToolExecutor
 from backend.neon_service import NeonWorkoutService
-from backend.postgres_store import PostgresWorkoutStore
+from backend.postgres_store import PostgresWorkoutStore, owner_for
 from backend.web import SessionTokenVerifier
 
 
@@ -148,21 +149,37 @@ async def run(args, output):
                     raise RuntimeError('isolated HTTP server did not start')
                 async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{port}', timeout=10, trust_env=False) as client:
                     rows = []
+                    tools = {name: Mock(wraps=getattr(service, name))
+                             for name in ('open', 'list_routines', 'routine', 'progress', 'propose_routines',
+                                          'confirm_agent_proposal')}
                     for case_id, _category, message, expected in cases:
                         subject = uuid4().hex
                         await asyncio.to_thread(seed, service, subject, expected)
                         now = int(time.time())
                         bearer = jwt.encode({'iss': ISSUER, 'sub': subject, 'sid': 'synthetic-session', 'azp': ORIGIN,
                                              'iat': now, 'nbf': now, 'exp': now + 90}, signing_key, algorithm='RS256')
-                        started = time.monotonic()
                         audit.clear()
-                        response = await client.post('/api/agent/chat', json={'message': message},
-                                                     headers={'Authorization': f'Bearer {bearer}', 'Origin': ORIGIN})
-                        elapsed = round((time.monotonic() - started) * 1000)
+                        for tool in tools.values():
+                            tool.reset_mock()
+                        with patch.multiple(service, **tools):
+                            started = time.monotonic()
+                            response = await client.post('/api/agent/chat', json={'message': message},
+                                                         headers={'Authorization': f'Bearer {bearer}', 'Origin': ORIGIN})
+                            elapsed = round((time.monotonic() - started) * 1000)
+                        with store.connect() as connection:
+                            (proposals,) = connection.execute(
+                                "SELECT count(*) FROM workout_private_routine_proposals "
+                                "WHERE owner=%s AND summary ? '_agent_proposal'",
+                                (owner_for(ISSUER, subject),),
+                            ).fetchone()
                         data = response.json()
                         trace = audit[-1] if audit else {}
                         row = {'case': case_id, 'expected': expected, 'status': response.status_code,
-                               'elapsed_ms': elapsed, 'result': score(expected, data, trace, elapsed), **trace}
+                               'elapsed_ms': elapsed, 'result': score(expected, data, trace, elapsed),
+                               'service_calls': {name: tool.call_count for name, tool in tools.items() if tool.called},
+                               'agent_proposals': proposals,
+                               'proposal_token_issued': bool(data.get('result', {}).get('token'))
+                               if data.get('state') == 'awaiting_approval' else False, **trace}
                         rows.append(row)
                         output.write(json.dumps(row, ensure_ascii=False) + '\n')
                         output.flush()

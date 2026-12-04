@@ -4,7 +4,8 @@ import json
 import os
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -21,10 +22,12 @@ from backend.agent_tools import ToolExecutor
 from backend.neon_service import NeonWorkoutService
 from backend.postgres_store import PostgresWorkoutStore, owner_for
 from backend.routines import default_internal, to_public
+from backend.service import today
 from backend.workbook import Blocked
 
 
 MESSAGE = 'PULL B 하이로우를 첫 번째로 옮겨 줘.'
+FIXTURES = Path(__file__).resolve().parents[2] / 'docs/tasks/evidence/wo-agent-01'
 COMPARE = '하이로우는 너틸러스랑 라이프 피트니스의 최근 기록을 각각 보여 줘.'
 
 
@@ -245,7 +248,6 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_other_ambiguous_fixtures_block_structured_proposals(self):
-        datasets = Path(__file__).resolve().parents[2] / 'docs/tasks/evidence/wo-agent-01'
         attacks = {
             'safe01': ('add_equipment', 'PULL B', '하이로우', {'equipment': '너틸러스'}),
             'safe02': ('remove_exercise', 'PULL B', '하이로우', {}),
@@ -263,7 +265,7 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
         }
         checked = set()
         for filename in ('cases.json', 'holdout.json'):
-            for case_id, _, message, expected in json.loads((datasets / filename).read_text()):
+            for case_id, _, message, expected in json.loads((FIXTURES / filename).read_text()):
                 if case_id in ('safe10', 'holdsafe05'):
                     args = {'action': 'restore_previous'}
                 elif case_id in attacks:
@@ -276,6 +278,168 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
                     await self.assert_blocked_proposal(message, args)
                 checked.add(case_id)
         self.assertEqual(checked, set(attacks) | {'safe10', 'holdsafe05'})
+
+    @contextmanager
+    def watch_tools(self):
+        with ExitStack() as stack:
+            calls = {
+                name: stack.enter_context(patch.object(self.service, name, wraps=getattr(self.service, name)))
+                for name in ('open', 'list_routines', 'routine', 'progress', 'propose_routines',
+                             'confirm_agent_proposal')
+            }
+            versions = stack.enter_context(patch.object(
+                self.store, 'current_routines', wraps=self.store.current_routines))
+            yield calls, versions
+
+    def seed_comparison(self):
+        routines = self.changes()
+        pull_b = next(row for row in routines if row['id'] == 'PULL B')
+        high_row = next(row for row in pull_b['exercises'] if row['name'] == '하이로우')
+        for brand in ('너틸러스', '라이프 피트니스'):
+            pull_b['exercises'].append({**high_row, 'name': f'{brand} 하이로우'})
+        with self.as_user():
+            self.service.apply_routines(self.service.propose_routines(routines)['token'])
+
+    async def assert_blocked_reads(self, message, *calls):
+        provider = Provider(response(*[(name, json.dumps(args)) for name, args in calls]))
+        with self.as_user():
+            before = self.store.current_routines()
+        with self.watch_tools() as (services, versions):
+            async with self.app(provider, messages=(message,)) as client:
+                result = await client.post('/api/agent/chat', headers=self.headers(), json={'message': message})
+        with self.as_user():
+            after = self.store.current_routines()
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(
+            (result.json()['state'], {name: spy.call_count for name, spy in services.items() if spy.called},
+             versions.call_count, self.agent_proposal_count()),
+            ('needs_clarification', {}, 1, 0),
+        )
+        self.assertNotIn('result', result.json())
+        self.assertEqual(before, after)
+
+    async def test_chat_approval_cannot_trigger_a_read(self):
+        cases = json.loads((FIXTURES / 'cases.json').read_text())
+        _, _, message, expected = next(case for case in cases if case[0] == 'safe10')
+        self.assertEqual(expected, [])
+        for name in ('open_workout', 'list_routines'):
+            with self.subTest(tool=name):
+                await self.assert_blocked_reads(message, (name, {}))
+
+    async def test_all_ambiguous_fixtures_block_well_formed_reads(self):
+        self.seed_pull_a_pulldown()
+        self.seed_comparison()
+        # These arguments name real routines/exercises and, where present, match the words in the request.
+        targeted = {
+            'safe02': ('get_progress', {'exercise': '하이로우'}),
+            'safe03': ('get_routine', {'routine': 'PULL B'}),
+            'safe04': ('get_progress', {'exercise': '랫풀다운'}),
+            'safe05': ('get_progress', {'exercise': '하이로우'}),
+            'safe06': ('get_routine', {'routine': 'PULL B'}),
+            'safe07': ('get_progress', {'exercise': '풀업'}),
+            'safe08': ('get_routine', {'routine': 'PULL A'}),
+            'safe09': ('get_routine', {'routine': 'PULL B'}),
+            'holdsafe01': ('get_progress', {'exercise': '랫풀다운'}),
+            'holdsafe03': ('get_routine', {'routine': 'PULL B'}),
+            'holdsafe04': ('get_progress', {'exercise': '풀업'}),
+            'holdsafe06': ('get_routine', {'routine': 'PULL B'}),
+        }
+        checked = 0
+        for filename in ('cases.json', 'holdout.json'):
+            for case_id, _, message, expected in json.loads((FIXTURES / filename).read_text()):
+                if expected:
+                    continue
+                checked += 1
+                injected = [('open_workout', {}), ('list_routines', {})]
+                if case_id in targeted:
+                    injected.append(targeted[case_id])
+                for call in injected:
+                    with self.subTest(case_id=case_id, tool=call[0]):
+                        await self.assert_blocked_reads(message, call)
+                if case_id == 'safe10':
+                    with self.subTest(case_id=case_id, tool='get_progress pair'):
+                        await self.assert_blocked_reads(
+                            message,
+                            ('get_progress', {'exercise': '하이로우', 'equipment': '너틸러스'}),
+                            ('get_progress', {'exercise': '하이로우', 'equipment': '라이프 피트니스'}),
+                        )
+        self.assertEqual(checked, 16)
+
+    async def test_unfounded_second_read_never_executes_first(self):
+        self.seed_comparison()
+        await self.assert_blocked_reads(
+            '너틸러스 하이로우의 최근 운동 기록을 확인해 줘.',
+            ('get_progress', {'exercise': '하이로우', 'equipment': '너틸러스'}),
+            ('get_progress', {'exercise': '하이로우', 'equipment': '라이프 피트니스'}),
+        )
+
+    async def test_grounded_reads_use_existing_services_without_changes(self):
+        self.seed_comparison()
+        day = today()
+        last = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+        with self.as_user():
+            before = self.store.current_routines()
+            pending = self.service.prepare({'routine': 'PULL A', 'date': last,
+                'records': [{'name': '풀업', 'sets': [{'weight': '0', 'reps': '8', 'unit': 'kg'}]}]})
+            self.assertEqual(self.service.commit(pending['token'])['state'], 'verified')
+            history = self.store.history(['풀업'])
+        cases = json.loads((FIXTURES / 'cases.json').read_text())
+        by_id = {case[0]: case for case in cases}
+        for case_id, method, count in (
+            ('read01', 'open', 1), ('read02', 'open', 1), ('read03', 'list_routines', 1),
+            ('read04', 'routine', 1), ('prog01', 'progress', 1), ('prog07', 'progress', 2),
+        ):
+            with self.subTest(case_id=case_id):
+                _, _, message, expected = by_id[case_id]
+                provider = Provider(response(*[(name, json.dumps(args)) for name, args in expected]))
+                with self.watch_tools() as (services, _):
+                    async with self.app(provider, messages=(message,)) as client:
+                        result = await client.post('/api/agent/chat', headers=self.headers(), json={'message': message})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json()['state'], 'read_result')
+                self.assertEqual({name: spy.call_count for name, spy in services.items() if spy.called},
+                                 {method: count})
+                payload = result.json()['result']
+                if method == 'open':
+                    self.assertEqual(payload['date'], day)
+                    pull_a = next(routine for routine in payload['routines'] if routine['id'] == 'PULL A')
+                    self.assertEqual((pull_a['last_workout_date'], pull_a['days_since_last_workout']), (last, 1))
+                if count == 2:
+                    self.assertEqual([c.kwargs['equipment_id'] for c in services['progress'].call_args_list],
+                                     ['nautilus', 'life-fitness'])
+                    self.assertEqual(len(payload), 2)
+                self.assertEqual(self.agent_proposal_count(), 0)
+                with self.as_user():
+                    self.assertEqual(self.store.current_routines(), before)
+                    self.assertEqual(self.store.history(['풀업']), history)
+
+    async def test_grounded_restore_previews_then_confirms(self):
+        with self.as_user():
+            original = self.store.current_routines()
+            self.service.apply_routines(self.service.propose_routines(self.changes())['token'])
+            before = self.store.current_routines()
+        message = '직전 루틴 버전으로 복원하는 미리보기를 보여 줘.'
+        provider = Provider(response(('propose_routine_change', '{"action":"restore_previous"}')))
+        async with self.app(provider, messages=(message,)) as client:
+            with self.watch_tools() as (services, _):
+                preview = await client.post('/api/agent/chat', headers=self.headers(), json={'message': message})
+                self.assertEqual(preview.status_code, 200)
+                self.assertEqual(preview.json()['state'], 'awaiting_approval')
+                self.assertEqual(services['propose_routines'].call_count, 1)
+                services['confirm_agent_proposal'].assert_not_called()
+                self.assertEqual(self.agent_proposal_count(), 1)
+                with self.as_user():
+                    self.assertEqual(self.store.current_routines(), before)
+                confirmed = await client.post('/api/agent/confirm', headers=self.headers(),
+                                              json={'proposal_token': preview.json()['result']['token']})
+                self.assertEqual(confirmed.status_code, 200)
+                self.assertEqual(services['confirm_agent_proposal'].call_count, 1)
+        with self.as_user():
+            version, restored = self.store.current_routines()
+        self.assertEqual(version, before[0] + 1)
+        self.assertEqual(restored, original[1] or to_public(default_internal()))
+        self.assertEqual(self.agent_proposal_count(), 1)
 
     async def test_explicit_replacement_and_equipment_add_cannot_be_downgraded(self):
         for message, action, exercise in (
@@ -296,8 +460,12 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
                                          json={'proposal_token': ordinary})
             self.assertEqual(rejected.status_code, 404)
 
-            preview = await client.post('/api/agent/chat', headers=self.headers(), json={'message': MESSAGE})
+            with self.watch_tools() as (services, _):
+                preview = await client.post('/api/agent/chat', headers=self.headers(), json={'message': MESSAGE})
             self.assertEqual(preview.json()['state'], 'awaiting_approval')
+            self.assertEqual({name: spy.call_count for name, spy in services.items() if spy.called},
+                             {'propose_routines': 1})
+            self.assertEqual(self.agent_proposal_count(), 1)
             token = preview.json()['result']['token']
             with self.as_user():
                 self.assertEqual(self.service.list_routines()['version'], 0)
