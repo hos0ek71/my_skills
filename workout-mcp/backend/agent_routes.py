@@ -1,4 +1,4 @@
-"""Standalone FastAPI surface for isolated test runs."""
+"""Authenticated v1 agent routes, shared by the isolated and Workout apps."""
 
 import re
 from time import monotonic
@@ -26,17 +26,17 @@ def _respond(result, status=200):
     return JSONResponse({'schema_version': 1, **result}, status_code=status, headers={'Cache-Control': 'no-store'})
 
 
-def _error(code, status):
+def agent_error(code, status):
     return _respond({'state': 'error', 'source': 'server', 'error': code}, status)
 
 
 async def _read_one(request, limit, field):
     if request.headers.get('content-type', '').split(';', 1)[0].lower() != 'application/json':
-        return None, _error('invalid_media_type', 415)
+        return None, agent_error('invalid_media_type', 415)
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > limit:
-            return None, _error('agent_request_too_large', 413)
+            return None, agent_error('agent_request_too_large', 413)
         body.extend(chunk)
     try:
         parsed = strict_json(body)
@@ -44,21 +44,19 @@ async def _read_one(request, limit, field):
             return parsed[field], None
     except (ValueError, RecursionError):
         pass
-    return None, _error('invalid_agent_request', 400)
+    return None, agent_error('invalid_agent_request', 400)
 
 
-def create_isolated_agent_app(engine, service, verifier, origin, *, observer=None):
-    api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-
+def add_agent_routes(api, engine, service, verifier, origin, *, observer=None):
     async def authenticate(request):
         if request.headers.get('origin') not in (None, origin):
-            return None, _error('invalid_origin', 403)
+            return None, agent_error('invalid_origin', 403)
         header = request.headers.get('authorization', '')
         user = None
         if len(header) <= MAX_TOKEN + 7 and header.lower().startswith('bearer '):
             user = await run_in_threadpool(verifier.verify, header[7:])
         if user is None:
-            return None, _error('login_required', 401)
+            return None, agent_error('login_required', 401)
         return user, None
 
     @api.post('/api/agent/chat')
@@ -71,7 +69,7 @@ def create_isolated_agent_app(engine, service, verifier, origin, *, observer=Non
         if failure is not None:
             return failure
         if not 0 < len(message) <= MAX_MESSAGE:
-            return _error('invalid_agent_request', 400)
+            return agent_error('invalid_agent_request', 400)
         context = auth_context_var.set(AuthenticatedUser(user))
         audit = {}
         try:
@@ -93,7 +91,7 @@ def create_isolated_agent_app(engine, service, verifier, origin, *, observer=Non
         if failure is not None:
             return failure
         if not re.fullmatch(r'[a-f0-9]{32}', value):
-            return _error('invalid_agent_request', 400)
+            return agent_error('invalid_agent_request', 400)
         context = auth_context_var.set(AuthenticatedUser(user))
         try:
             result = await run_in_threadpool(service.confirm_agent_proposal, value)
@@ -101,9 +99,14 @@ def create_isolated_agent_app(engine, service, verifier, origin, *, observer=Non
                              'version': result['version'], 'already_applied': result.get('already_applied', False)})
         except Blocked as error:
             if str(error).startswith(('루틴 변경 제안이 만료', '미리보기 이후 루틴이 바뀌었습니다')):
-                return _error('stale_proposal', 409)
-            return _error('proposal_unavailable', 404)
+                return agent_error('stale_proposal', 409)
+            return agent_error('proposal_unavailable', 404)
         finally:
             auth_context_var.reset(context)
 
+
+
+def create_isolated_agent_app(engine, service, verifier, origin, *, observer=None):
+    api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    add_agent_routes(api, engine, service, verifier, origin, observer=observer)
     return api

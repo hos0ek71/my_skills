@@ -7,6 +7,7 @@ window.workoutWeb = (() => {
   let epoch = 0;
   let hasPendingDraft = () => false;
   let onSessionVisibility = () => {};
+  const sessionListeners = new Set();
   const draftRecovery = '저장되지 않은 임시 기록이 이 탭에 있습니다. 기존 계정으로 다시 로그인해 저장하거나 복사하세요.';
   const ready = new Promise(resolve => { resolveReady = resolve; });
   const style = document.createElement('style');
@@ -79,6 +80,7 @@ window.workoutWeb = (() => {
     if (userId === activeUserId) return;
     activeUserId = userId;
     epoch++;
+    sessionListeners.forEach(listener => listener(Boolean(activeUserId)));
   }
 
   window.addEventListener('load', async () => {
@@ -102,6 +104,10 @@ window.workoutWeb = (() => {
     ready,
     endpoint: '/api/tool',
     sessionEpoch: () => epoch,
+    addSessionListener: listener => {
+      sessionListeners.add(listener);
+      listener(Boolean(activeUserId));
+    },
     setDraftGuard: check => { hasPendingDraft = check; },
     setSessionVisibilityListener: listener => { onSessionVisibility = listener; },
     token: async () => {

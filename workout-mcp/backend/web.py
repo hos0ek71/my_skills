@@ -74,7 +74,7 @@ class SessionTokenVerifier:
         )
 
 
-def _page(issuer, publishable_key):
+def _page(issuer, publishable_key, *, agent_enabled=False):
     widget = (FRONTEND / 'widget.html').read_text(encoding='utf-8')
     clerk = escape(issuer.rstrip('/') + '/npm', quote=True)
     publishable_key = escape(publishable_key, quote=True)
@@ -89,12 +89,15 @@ def _page(issuer, publishable_key):
         f'src="{clerk}/@clerk/clerk-js@6.48.1/dist/clerk.browser.js"></script>'
         f'<script>{(FRONTEND / "web-auth.js").read_text(encoding="utf-8")}</script>'
     )
+    if agent_enabled:
+        head += ('<link rel="stylesheet" href="/agent-chat.css">'
+                 '<script type="module" src="/agent-chat.js"></script>')
     if widget.count('</head>') != 1:
         raise RuntimeError('widget.html must contain one </head>')
     return widget.replace('</head>', head + '</head>')
 
 
-def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key):
+def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key, agent_enabled=False):
     tools = {
         'open_workout': service.open, 'get_routine': service.routine, 'get_draft': service.draft,
         'save_draft': service.save_draft, 'prepare_save': service.prepare, 'commit_save': service.commit,
@@ -118,7 +121,7 @@ def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key):
     async def app_page():
         if not publishable_key:
             return HTMLResponse('웹 로그인이 설정되지 않았습니다.', status_code=503, headers=PAGE_HEADERS)
-        return HTMLResponse(_page(issuer, publishable_key), headers=PAGE_HEADERS)
+        return HTMLResponse(_page(issuer, publishable_key, agent_enabled=agent_enabled), headers=PAGE_HEADERS)
 
     @api.get('/manifest.webmanifest', include_in_schema=False)
     async def web_manifest():
@@ -132,6 +135,10 @@ def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key):
 
     for name in ('icon-512.png', 'apple-touch-icon.png'):
         api.add_api_route(f'/{name}', static_file(FRONTEND / name), include_in_schema=False)
+
+    if agent_enabled:
+        for name in ('agent-chat.js', 'agent-chat.css'):
+            api.add_api_route(f'/{name}', static_file(FRONTEND / name), include_in_schema=False)
 
     @api.post('/api/tool', include_in_schema=False)
     async def call_tool(request: Request):
