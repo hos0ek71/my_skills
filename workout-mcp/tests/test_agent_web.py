@@ -182,7 +182,7 @@ def hosted(tls, monkeypatch):
     monkeypatch.setattr('backend.neon_service.today', lambda: DAY)
 
     @contextmanager
-    def serve(*, enabled=True, configured=True):
+    def serve(*, enabled=True, configured=True, mode='synthetic'):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             origin = f'https://127.0.0.1:{listener.getsockname()[1]}'
@@ -191,7 +191,7 @@ def hosted(tls, monkeypatch):
             fixture = LocalWorkout(dsn, origin, provider, cert)
             # Keep the feature contract visible in RED assertions against the baseline factory.
             options = {'agent_enabled': enabled, 'agent_provider': provider if configured else None,
-                       'agent_public_messages': tuple(PUBLIC)}
+                       'agent_public_messages': tuple(PUBLIC), 'agent_mode': mode}
             class LocalOAuth(FakeOAuth):
                 async def verify_token(self, token):
                     verified = await super().verify_token(token)
@@ -774,3 +774,21 @@ def test_existing_change_operations_reuse_targets_and_equipment_grouping(web, br
     expect(page.locator('#exercises [data-exercise="랫풀다운"]')).to_have_count(0)
     expect(page.locator('#exercises [data-exercise="풀업"]')).to_have_count(1)
     assert len(web.rows()['routines']) == 4
+
+
+
+def test_preview_label_and_public_only_guidance(hosted, browser_page):
+    with hosted(mode='live') as web:
+        page = browser_page(web, 1280)
+        chat = open_chat(page)
+        expect(chat).to_contain_text('Gemma 4')
+        expect(chat).to_contain_text('공개 운동 요청만 전송합니다')
+        expect(chat).to_contain_text('PULL B 루틴을 보여 줘.')
+        assert chat.get_by_text('합성 검증', exact=False).count() == 0
+        send(chat, 'read04')
+        expect(chat).to_contain_text('목표 3세트')
+        send(chat, '개인 메모는 전송하지 않습니다.')
+        expect(chat).to_contain_text('공개 예문으로 다시 입력')
+        screenshot(page, 'b-preview-label-mock')
+        chat.get_by_role('button', name='채팅 닫기').click()
+        page.close()

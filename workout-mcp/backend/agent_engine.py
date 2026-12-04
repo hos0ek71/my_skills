@@ -151,15 +151,16 @@ def _error(code):
 
 
 class AgentEngine:
-    def __init__(self, provider, executor, public_messages):
+    def __init__(self, provider, executor, public_messages, *, public_lookup=None):
         self._provider, self._executor = provider, executor
-        # Exact declared synthetic corpus. Rebuild from these constants, never from user text.
-        self._public = {text: text for text in public_messages if 0 < len(text) <= MAX_MESSAGE}
+        # Synthetic runs retain exact matching. Preview uses a server-owned public phrase resolver.
+        corpus = {text: text for text in public_messages if 0 < len(text) <= MAX_MESSAGE}
+        self._public_lookup = public_lookup or corpus.get
 
     async def chat(self, message, *, deadline=None, audit=None):
         deadline = deadline if deadline is not None else monotonic() + REQUEST_SECONDS
         audit = audit if audit is not None else {}
-        public = self._public.get(message) if type(message) is str and len(message) <= MAX_MESSAGE else None
+        public = self._public_lookup(message) if type(message) is str and len(message) <= MAX_MESSAGE else None
         if public is None:
             return _clarification()
         try:
@@ -183,6 +184,7 @@ class AgentEngine:
                 return _clarification()
             _ground(public, calls)
             budget = remaining(deadline)
+            audit['execution_entered'] = True
             result = await asyncio.wait_for(asyncio.to_thread(self._executor.execute, calls, version, deadline), budget)
             remaining(deadline)
             return {'source': 'model', **result}
