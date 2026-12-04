@@ -12,6 +12,10 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from backend.agent_engine import AgentEngine
+from backend.agent_preview import (
+    preview_audit, preview_provider, preview_resource, uses_preview_workout, valid_preview_services,
+)
+from backend.agent_public import public_message
 from backend.agent_routes import add_agent_routes, agent_error
 from backend.agent_tools import ToolExecutor
 from backend.mcp_server import create_server
@@ -23,7 +27,8 @@ from backend.web import SessionTokenVerifier, add_web_routes, publishable_key_fo
 
 def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=None,
                session_verifier=None, publishable_key=None, session_audience=None, equipment_read_only=False,
-               agent_enabled=False, agent_provider=None, agent_public_messages=()):
+               agent_enabled=False, agent_provider=None, agent_public_messages=(),
+               agent_public_lookup=None, agent_mode='synthetic', agent_observer=None):
     resource = urlsplit(resource_url)
     if (resource.scheme != 'https' or not resource.hostname or resource.path != '/mcp'
             or resource.username or resource.query or resource.fragment):
@@ -43,8 +48,8 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
         session_verifier = session_verifier or SessionTokenVerifier(issuer, [origin], keys, audience=session_audience)
     store = PostgresWorkoutStore(dsn, equipment_read_only=equipment_read_only)
     service = NeonWorkoutService(store)
-    # A2 enables the UI only in explicitly composed synthetic test applications.
-    chat_available = agent_enabled and agent_provider is not None and bool(agent_public_messages)
+    chat_available = agent_enabled and agent_provider is not None and bool(agent_public_messages or agent_public_lookup)
+    agent_host = resource.netloc if agent_mode == 'live' else None
     required_scopes = ['profile']
     mcp = create_server(
         service, token_verifier=token_verifier,
@@ -81,6 +86,8 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
             if not chat_available:
                 return (agent_error('agent_not_configured', 503) if agent_enabled else
                         agent_error('agent_disabled', 404))
+            if agent_host and request.headers.get('host') != agent_host:
+                return agent_error('invalid_origin', 403)
             try:
                 response = await call_next(request)
             except Exception:
@@ -94,16 +101,34 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
 
     add_web_routes(
         api, service, issuer=issuer, origin=origin, verifier=session_verifier,
-        publishable_key=publishable_key or publishable_key_for(issuer), agent_enabled=chat_available,
+        publishable_key=publishable_key or publishable_key_for(issuer),
+        agent_enabled=chat_available, agent_mode=agent_mode, agent_host=agent_host,
     )
     if chat_available:
-        engine = AgentEngine(agent_provider, ToolExecutor(service), agent_public_messages)
-        add_agent_routes(api, engine, service, session_verifier, origin)
+        engine = AgentEngine(agent_provider, ToolExecutor(service), agent_public_messages,
+                             public_lookup=agent_public_lookup)
+        add_agent_routes(api, engine, service, session_verifier, origin, observer=agent_observer)
     api.mount('/', mcp_app)
     return api
 
 
 def from_environment():
+    enabled = os.getenv('WORKOUT_AGENT_ENABLED') == 'yes'
+    if uses_preview_workout(os.environ):
+        dsn = os.getenv('WORKOUT_AGENT_PREVIEW_DATABASE_URL', '')
+        issuer = os.getenv('WORKOUT_AGENT_PREVIEW_CLERK_ISSUER', '')
+        resource = preview_resource(os.environ)
+        audience = os.getenv('WORKOUT_AGENT_PREVIEW_CLERK_AUDIENCE') or None
+        if not resource or audience == resource or not valid_preview_services(dsn, issuer):
+            return _unconfigured_workout(preview=True)
+        return create_app(
+            dsn, issuer=issuer, resource_url=resource,
+            publishable_key=os.getenv('WORKOUT_AGENT_PREVIEW_CLERK_PUBLISHABLE_KEY'),
+            session_audience=audience,
+            equipment_read_only=os.getenv('WORKOUT_EQUIPMENT_READ_ONLY') == 'yes',
+            agent_enabled=enabled, agent_provider=preview_provider(os.environ),
+            agent_public_lookup=public_message, agent_mode='live', agent_observer=preview_audit,
+        )
     issuer = os.getenv('WORKOUT_OAUTH_ISSUER')
     resource = os.getenv('WORKOUT_MCP_RESOURCE_URL')
     if issuer and resource:
@@ -112,14 +137,28 @@ def from_environment():
             publishable_key=os.getenv('WORKOUT_CLERK_PUBLISHABLE_KEY'),
             session_audience=os.getenv('WORKOUT_CLERK_SESSION_AUDIENCE') or None,
             equipment_read_only=os.getenv('WORKOUT_EQUIPMENT_READ_ONLY') == 'yes',
-            agent_enabled=os.getenv('WORKOUT_AGENT_ENABLED') == 'yes',
+            agent_enabled=enabled,
         )
+    return _unconfigured_workout()
 
+
+def _unconfigured_workout(*, preview=False):
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @api.api_route('/mcp', methods=['GET', 'POST', 'DELETE'])
     async def unavailable():
         return JSONResponse({'error': 'Workout OAuth is not configured'}, status_code=503)
+
+    if preview:
+        @api.get('/app')
+        async def preview_unavailable():
+            return JSONResponse({'error': '격리 Preview 운동 앱이 설정되지 않았습니다.'},
+                                status_code=503, headers={'Cache-Control': 'no-store'})
+
+        @api.post('/api/agent/chat')
+        @api.post('/api/agent/confirm')
+        async def agent_unavailable():
+            return agent_error('agent_not_configured', 503)
 
     return api
 

@@ -5,6 +5,7 @@ import re
 from time import monotonic
 
 from .agent_provider import OPTIMIZED_TOOLS, ProviderError, strict_json
+from .agent_public import goal_targets
 from .agent_tools import BRAND_IDS, CHANGE, TARGET_KEYS, ClarificationNeeded, remaining
 from .postgres_store import StaleAgentRoutine
 from .routines import LIMITS
@@ -122,17 +123,20 @@ def _ground(message, calls):
     for name, args in calls:
         if name == CHANGE:
             _ground_change(message, args['action'])
+            if args['action'] == 'update_targets':
+                supplied = {key: args[key] for key in TARGET_KEYS.keys() & args.keys()}
+                if supplied != goal_targets(message):
+                    raise ClarificationNeeded
         elif not re.search(READ_EVIDENCE[name], message):
             raise ClarificationNeeded
         for key, value in args.items():
-            if key == 'action':
+            if key == 'action' or key in TARGET_KEYS:
                 continue
             if isinstance(value, str):
                 if value not in message:
                     raise ClarificationNeeded
                 continue
-            unit = {'sets': '세트', 'rest_seconds': '초', 'position': '번째'}.get(key)
-            explicit = (rf'(?<!\d){value}\s*{unit}' if unit else rf'(?<!\d){value}(?!\d)')
+            explicit = rf'(?<!\d){value}\s*번째'
             if re.search(explicit, message):
                 continue
             if key == 'position' and value <= len(POSITIONS) and re.search(
@@ -151,15 +155,16 @@ def _error(code):
 
 
 class AgentEngine:
-    def __init__(self, provider, executor, public_messages):
+    def __init__(self, provider, executor, public_messages, *, public_lookup=None):
         self._provider, self._executor = provider, executor
-        # Exact declared synthetic corpus. Rebuild from these constants, never from user text.
-        self._public = {text: text for text in public_messages if 0 < len(text) <= MAX_MESSAGE}
+        # Synthetic runs retain exact matching. Preview uses a server-owned public phrase resolver.
+        corpus = {text: text for text in public_messages if 0 < len(text) <= MAX_MESSAGE}
+        self._public_lookup = public_lookup or corpus.get
 
     async def chat(self, message, *, deadline=None, audit=None):
         deadline = deadline if deadline is not None else monotonic() + REQUEST_SECONDS
         audit = audit if audit is not None else {}
-        public = self._public.get(message) if type(message) is str and len(message) <= MAX_MESSAGE else None
+        public = self._public_lookup(message) if type(message) is str and len(message) <= MAX_MESSAGE else None
         if public is None:
             return _clarification()
         try:
@@ -183,6 +188,7 @@ class AgentEngine:
                 return _clarification()
             _ground(public, calls)
             budget = remaining(deadline)
+            audit['execution_entered'] = True
             result = await asyncio.wait_for(asyncio.to_thread(self._executor.execute, calls, version, deadline), budget)
             remaining(deadline)
             return {'source': 'model', **result}

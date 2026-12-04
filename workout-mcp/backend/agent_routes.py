@@ -65,19 +65,21 @@ def add_agent_routes(api, engine, service, verifier, origin, *, observer=None):
         user, failure = await authenticate(request)
         if failure is not None:
             return failure
+        auth_ms = round((monotonic() - started) * 1000)
         message, failure = await _read_one(request, 8192, 'message')
         if failure is not None:
             return failure
         if not 0 < len(message) <= MAX_MESSAGE:
             return agent_error('invalid_agent_request', 400)
         context = auth_context_var.set(AuthenticatedUser(user))
-        audit = {}
+        audit = {'auth_ms': auth_ms} if observer is not None else {}
         try:
             result = await engine.chat(message, deadline=started + REQUEST_SECONDS, audit=audit)
             status = ERROR_STATUS.get(result.get('error'), 200)
             if observer is not None:
                 observer({**audit, 'state': result['state'], 'error': result.get('error'),
-                          'server_ms': round((monotonic() - started) * 1000)})
+                          'server_ms': round((monotonic() - started) * 1000),
+                          'proposal_token_issued': result['state'] == 'awaiting_approval'})
             return _respond(result, status)
         finally:
             auth_context_var.reset(context)

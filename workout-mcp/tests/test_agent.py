@@ -240,6 +240,42 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertNotIn('result', result.json())
 
+    async def test_target_updates_reject_crossed_values_and_unrequested_fields(self):
+        full = 'PULL B 하이로우의 목표를 4세트, 8~11회, 휴식 120초로 바꿔 줘.'
+        for message, args in (
+            (full, {'routine': 'PULL B', 'exercise': '하이로우',
+                    'sets': 4, 'rep_min': 4, 'rep_max': 8, 'rest_seconds': 120}),
+            (full, {'routine': 'PULL B', 'exercise': '하이로우',
+                    'sets': 4, 'rep_min': 11, 'rep_max': 8, 'rest_seconds': 120}),
+            (full, {'routine': 'PULL B', 'exercise': '하이로우',
+                    'sets': 4, 'rep_min': 8, 'rep_max': 11}),
+            ('PULL A 풀업은 목표 세트만 4세트로 늘리는 변경안을 보여 줘.',
+             {'routine': 'PULL A', 'exercise': '풀업', 'sets': 4, 'rep_min': 4}),
+        ):
+            with self.subTest(args=args):
+                await self.assert_blocked_proposal(message, {'action': 'update_targets', **args})
+
+    async def test_matching_full_and_partial_targets_still_preview(self):
+        for index, (message, args) in enumerate((
+            ('PULL B 하이로우의 목표를 4세트, 8~11회, 휴식 120초로 바꿔 줘.',
+             {'routine': 'PULL B', 'exercise': '하이로우', 'sets': 4, 'rep_min': 8, 'rep_max': 11, 'rest_seconds': 120}),
+            ('PULL A 풀업은 목표 세트만 4세트로 늘리는 변경안을 보여 줘.',
+             {'routine': 'PULL A', 'exercise': '풀업', 'sets': 4}),
+            ('PULL A 풀업 목표에서 쉬는 시간만 120초로 조정할래.',
+             {'routine': 'PULL A', 'exercise': '풀업', 'rest_seconds': 120}),
+        ), start=1):
+            with self.subTest(args=args):
+                provider = Provider(response(('propose_routine_change',
+                                              json.dumps({'action': 'update_targets', **args}))))
+                with patch.object(self.service, 'propose_routines', wraps=self.service.propose_routines) as propose:
+                    async with self.app(provider, messages=(message,)) as client:
+                        result = await client.post('/api/agent/chat', headers=self.headers(), json={'message': message})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json()['state'], 'awaiting_approval')
+                self.assertTrue(result.json()['result']['token'])
+                self.assertEqual(propose.call_count, 1)
+                self.assertEqual(self.agent_proposal_count(), index)
+
     async def test_ambiguous_replacement_never_previews_removal(self):
         self.seed_pull_a_pulldown()
         await self.assert_blocked_proposal(

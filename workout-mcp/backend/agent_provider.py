@@ -97,6 +97,13 @@ class CloudflareProvider:
         self._token = token
 
     async def infer(self, public_message, timeout):
+        if self._client is not None:
+            return await self._infer(self._client, public_message, timeout)
+        # A Vercel invocation can use a different event loop. Own the client per call.
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+            return await self._infer(client, public_message, timeout)
+
+    async def _infer(self, client, public_message, timeout):
         body = {
             'model': MODEL, 'tool_choice': 'auto', 'temperature': 0,
             'stream': False, 'max_tokens': 512, 'chat_template_kwargs': {'enable_thinking': False},
@@ -105,7 +112,7 @@ class CloudflareProvider:
             'tools': OPTIMIZED_TOOLS,
         }
         try:
-            async with self._client.stream(
+            async with client.stream(
                 'POST', self._url, headers={'Authorization': f'Bearer {self._token}'},
                 json=body, timeout=timeout, follow_redirects=False,
             ) as response:

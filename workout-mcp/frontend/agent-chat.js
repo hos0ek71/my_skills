@@ -1,4 +1,5 @@
 const web = window.workoutWeb;
+const live = document.getElementById('workoutAgentScript')?.dataset.agentMode === 'live';
 const node = (tag, text, className) => {
   const element = document.createElement(tag);
   if (text != null) element.textContent = text;
@@ -36,7 +37,7 @@ panel.setAttribute('aria-labelledby', 'agentTitle');
 panel.innerHTML = `
   <header class="agent-heading">
     <div class="row"><h2 id="agentTitle">AI 채팅</h2><button type="button" id="agentClose">채팅 닫기</button></div>
-    <p class="muted">합성 검증 · 오늘 운동, 진행 기록 또는 루틴 변경을 물어보세요.</p>
+    <p class="muted" id="agentMode"></p>
   </header>
   <div id="agentStream">
     <div id="agentMessages" role="log" aria-label="채팅 메시지"></div>
@@ -60,6 +61,9 @@ panel.innerHTML = `
 document.body.append(panel);
 
 const byId = id => panel.querySelector('#' + id);
+byId('agentMode').textContent = live
+  ? 'Gemma 4 · Cloudflare에 공개 운동 요청만 전송합니다. 예: PULL B 루틴을 보여 줘.'
+  : '합성 검증 · 오늘 운동, 진행 기록 또는 루틴 변경을 물어보세요.';
 const input = byId('agentInput'), status = byId('agentStatus');
 const messages = byId('agentMessages'), preview = byId('agentProposal');
 const approve = byId('agentApprove'), cancel = byId('agentCancel'), refresh = byId('agentRefresh');
@@ -283,7 +287,11 @@ byId('agentComposer').onsubmit = async event => {
     switch (data.state) {
       case 'read_result': displayRead(data.result); break;
       case 'awaiting_approval': displayProposal(data.result); break;
-      case 'needs_clarification': append(node('p', data.message, 'agent-reply')); break;
+      case 'needs_clarification': {
+        const hint = live ? '\n공개 예문으로 다시 입력하거나 기존 운동 화면을 이용해 주세요.' : '';
+        append(node('p', data.message + hint, 'agent-reply'));
+        break;
+      }
       case 'unchanged': append(node('p', '이미 같은 루틴이 적용되어 있습니다.', 'agent-reply')); break;
       case 'error':
         if (data.error === 'stale_routine') {

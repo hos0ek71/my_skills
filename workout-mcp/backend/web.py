@@ -74,7 +74,7 @@ class SessionTokenVerifier:
         )
 
 
-def _page(issuer, publishable_key, *, agent_enabled=False):
+def _page(issuer, publishable_key, *, agent_enabled=False, agent_mode='synthetic'):
     widget = (FRONTEND / 'widget.html').read_text(encoding='utf-8')
     clerk = escape(issuer.rstrip('/') + '/npm', quote=True)
     publishable_key = escape(publishable_key, quote=True)
@@ -90,14 +90,17 @@ def _page(issuer, publishable_key, *, agent_enabled=False):
         f'<script>{(FRONTEND / "web-auth.js").read_text(encoding="utf-8")}</script>'
     )
     if agent_enabled:
+        mode = 'live' if agent_mode == 'live' else 'synthetic'
         head += ('<link rel="stylesheet" href="/agent-chat.css">'
-                 '<script type="module" src="/agent-chat.js"></script>')
+                 f'<script id="workoutAgentScript" data-agent-mode="{mode}" '
+                 'type="module" src="/agent-chat.js"></script>')
     if widget.count('</head>') != 1:
         raise RuntimeError('widget.html must contain one </head>')
     return widget.replace('</head>', head + '</head>')
 
 
-def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key, agent_enabled=False):
+def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key, agent_enabled=False,
+                   agent_mode='synthetic', agent_host=None):
     tools = {
         'open_workout': service.open, 'get_routine': service.routine, 'get_draft': service.draft,
         'save_draft': service.save_draft, 'prepare_save': service.prepare, 'commit_save': service.commit,
@@ -118,10 +121,12 @@ def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key, a
         return RedirectResponse('/app')
 
     @api.get('/app', include_in_schema=False)
-    async def app_page():
+    async def app_page(request: Request):
         if not publishable_key:
             return HTMLResponse('웹 로그인이 설정되지 않았습니다.', status_code=503, headers=PAGE_HEADERS)
-        return HTMLResponse(_page(issuer, publishable_key, agent_enabled=agent_enabled), headers=PAGE_HEADERS)
+        show_agent = agent_enabled and (agent_host is None or request.headers.get('host') == agent_host)
+        return HTMLResponse(_page(issuer, publishable_key, agent_enabled=show_agent, agent_mode=agent_mode),
+                            headers=PAGE_HEADERS)
 
     @api.get('/manifest.webmanifest', include_in_schema=False)
     async def web_manifest():
