@@ -4,7 +4,7 @@ from datetime import date
 
 from . import equipment, equipment_grouping, progress as progress_rules
 from . import routines as routine_rules
-from .postgres_store import LastWorkoutLookupFailed
+from .postgres_store import LastWorkoutLookupFailed, StaleAgentRoutine
 from .service import Blocked, Service, goal, today
 
 
@@ -163,9 +163,11 @@ class NeonWorkoutService(Service):
             result['restore_routines'] = [{**routine, 'restore_version': version} for routine in restored]
         return result
 
-    def propose_routines(self, routines, note=''):
+    def propose_routines(self, routines, note='', *, expected_version=None, deadline=None):
         note = ' '.join(str(note or '').split())[:200]
         current_version, public = self.store.current_routines()
+        if expected_version is not None and current_version != expected_version:
+            raise StaleAgentRoutine
         defaults = routine_rules.to_public(routine_rules.default_internal())
         old = public if public is not None else defaults
         requested = routine_rules.validate(routines, before_grouping=True)
@@ -203,13 +205,20 @@ class NeonWorkoutService(Service):
         if old == new:
             return {'state': 'unchanged', 'message': '지금 루틴과 같습니다.', 'version': current_version,
                     **({'lines': lines, 'warnings': []} if lines else {})}
-        token = self.store.propose_routines(current_version, new, note, summary)
+        if expected_version is None:
+            token = self.store.propose_routines(current_version, new, note, summary)
+        else:
+            token = self.store.propose_routines(current_version, new, note,
+                                                {**summary, '_agent_proposal': True}, deadline=deadline)
         return {'state': 'proposed', 'token': token, 'base_version': current_version, 'note': note,
                 'routines': new, **summary,
                 'message': '아직 적용되지 않았습니다. 변경 내용을 사용자에게 보여 주고 확인을 받은 뒤 apply_routine_change를 호출하세요.'}
 
     def apply_routines(self, token):
         return self.store.apply_routines(token)
+
+    def confirm_agent_proposal(self, token):
+        return self.store.apply_routines(token, agent_only=True)
 
     def progress(self, exercise=None, slot_id=None, equipment_id=None):
         if slot_id is not None or equipment_id is not None:

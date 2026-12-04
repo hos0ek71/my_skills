@@ -3,6 +3,7 @@
 import json
 import os
 from hashlib import sha256
+from time import monotonic
 from uuid import uuid4
 
 import psycopg
@@ -18,6 +19,10 @@ STALE_ROUTINE = '루틴이 바뀌었습니다. 저장 미리보기를 다시 열
 
 class LastWorkoutLookupFailed(Blocked):
     """The routine list can still be used when only the date lookup fails."""
+
+
+class StaleAgentRoutine(Blocked):
+    """The routine changed while the isolated agent was preparing its proposal."""
 
 
 def owner_for(issuer, subject):
@@ -433,10 +438,16 @@ class PostgresWorkoutStore:
         )
         return [name for (name,) in rows]
 
-    def propose_routines(self, base_version, routines, note, summary):
+    def propose_routines(self, base_version, routines, note, summary, *, deadline=None):
         owner, token = owner_key(), uuid4().hex
         try:
             with self.connect() as connection:
+                if deadline is not None:
+                    self._agent_statement_timeout(connection, deadline)
+                    self._lock_workout(connection, owner)
+                    self._agent_statement_timeout(connection, deadline)
+                    if self._current_routines(connection, owner)[0] != base_version:
+                        raise StaleAgentRoutine
                 connection.execute(
                     'DELETE FROM workout_private_routine_proposals WHERE owner=%s AND applied_version IS NULL '
                     'AND created_at < CURRENT_TIMESTAMP - INTERVAL \'1 day\'', (owner,),
@@ -446,11 +457,22 @@ class PostgresWorkoutStore:
                     'VALUES (%s,%s,%s,%s,%s,%s)',
                     (owner, token, base_version, Jsonb(routines), note, Jsonb(summary)),
                 )
-        except psycopg.Error:
+                if deadline is not None and monotonic() >= deadline:
+                    raise TimeoutError
+        except psycopg.Error as error:
+            if deadline is not None and isinstance(error, psycopg.errors.QueryCanceled):
+                raise TimeoutError from None
             raise Blocked('루틴 변경 미리보기 저장 실패. 다시 시도하세요.') from None
         return token
 
-    def apply_routines(self, token):
+    @staticmethod
+    def _agent_statement_timeout(connection, deadline):
+        milliseconds = int((deadline - monotonic()) * 1000)
+        if milliseconds <= 0:
+            raise TimeoutError
+        connection.execute("SELECT set_config('statement_timeout', %s, true)", (str(milliseconds),))
+
+    def apply_routines(self, token, *, agent_only=False):
         owner = owner_key()
         try:
             with self.connect() as connection:
@@ -464,6 +486,9 @@ class PostgresWorkoutStore:
                 if row is None:
                     raise Blocked('루틴 변경 제안을 찾을 수 없습니다. 미리보기를 다시 만들어 주세요.')
                 base_version, routines, note, summary, applied_version, fresh = row
+                is_agent = summary.get('_agent_proposal') is True
+                if is_agent != agent_only:
+                    raise Blocked('루틴 변경 제안을 찾을 수 없습니다. 미리보기를 다시 만들어 주세요.')
                 if applied_version is not None:
                     return {'state': 'applied', 'version': applied_version, 'already_applied': True,
                             'lines': summary['lines'], 'message': '이미 적용된 변경입니다.'}
