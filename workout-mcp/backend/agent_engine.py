@@ -5,6 +5,7 @@ import re
 from time import monotonic
 
 from .agent_provider import OPTIMIZED_TOOLS, ProviderError, strict_json
+from .agent_public import goal_targets
 from .agent_tools import BRAND_IDS, CHANGE, TARGET_KEYS, ClarificationNeeded, remaining
 from .postgres_store import StaleAgentRoutine
 from .routines import LIMITS
@@ -122,17 +123,20 @@ def _ground(message, calls):
     for name, args in calls:
         if name == CHANGE:
             _ground_change(message, args['action'])
+            if args['action'] == 'update_targets':
+                supplied = {key: args[key] for key in TARGET_KEYS.keys() & args.keys()}
+                if supplied != goal_targets(message):
+                    raise ClarificationNeeded
         elif not re.search(READ_EVIDENCE[name], message):
             raise ClarificationNeeded
         for key, value in args.items():
-            if key == 'action':
+            if key == 'action' or key in TARGET_KEYS:
                 continue
             if isinstance(value, str):
                 if value not in message:
                     raise ClarificationNeeded
                 continue
-            unit = {'sets': '세트', 'rest_seconds': '초', 'position': '번째'}.get(key)
-            explicit = (rf'(?<!\d){value}\s*{unit}' if unit else rf'(?<!\d){value}(?!\d)')
+            explicit = rf'(?<!\d){value}\s*번째'
             if re.search(explicit, message):
                 continue
             if key == 'position' and value <= len(POSITIONS) and re.search(

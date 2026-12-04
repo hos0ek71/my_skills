@@ -67,7 +67,7 @@ def configured(monkeypatch):
     for name, value in {
         'VERCEL': '1', 'VERCEL_ENV': 'preview', 'VERCEL_TARGET_ENV': 'preview',
         'VERCEL_URL': ORIGIN.removeprefix('https://'),
-        'WORKOUT_AGENT_ENABLED': 'yes', 'WORKOUT_AGENT_MODE': 'live',
+        'WORKOUT_AGENT_ENABLED': 'yes', 'WORKOUT_AGENT_MODE': 'live-preview',
         'WORKOUT_AGENT_MODEL': MODEL,
         'WORKOUT_AGENT_PREVIEW_DATABASE_URL': dsn,
         'WORKOUT_AGENT_PREVIEW_CLERK_ISSUER': ISSUER,
@@ -115,12 +115,6 @@ async def visit(api, headers, action):
 
 @pytest.mark.parametrize('key,value,code', [
     ('WORKOUT_AGENT_ENABLED', 'no', 'agent_disabled'),
-    ('WORKOUT_AGENT_MODE', 'synthetic', 'agent_not_configured'),
-    ('VERCEL', '0', 'agent_not_configured'),
-    ('VERCEL_ENV', 'production', 'agent_not_configured'),
-    ('VERCEL_TARGET_ENV', 'production', 'agent_not_configured'),
-    ('VERCEL_URL', 'external.invalid', 'agent_not_configured'),
-    ('VERCEL_PROJECT_PRODUCTION_URL', ORIGIN.removeprefix('https://'), 'agent_not_configured'),
     ('WORKOUT_AGENT_MODEL', 'other-model', 'agent_not_configured'),
     ('CLOUDFLARE_ACCOUNT_ID', 'bad/account', 'agent_not_configured'),
     ('CLOUDFLARE_API_TOKEN', '', 'agent_not_configured'),
@@ -145,20 +139,67 @@ def test_disabled_or_bad_configuration_preserves_workout(configured, monkeypatch
     assert not capture.clients
 
 
-@pytest.mark.parametrize('missing', ['WORKOUT_AGENT_PREVIEW_DATABASE_URL', 'WORKOUT_AGENT_PREVIEW_CLERK_ISSUER'])
-def test_preview_missing_isolated_resources_cannot_fall_back(configured, monkeypatch, missing):
-    monkeypatch.delenv(missing)
-    with patch.object(workout_app, 'PostgresWorkoutStore') as store:
+@pytest.mark.parametrize(('key', 'value'), [
+    ('WORKOUT_AGENT_MODE', None),
+    ('WORKOUT_AGENT_MODE', 'live'),
+    ('WORKOUT_AGENT_MODE', 'synthetic'),
+    ('VERCEL', '0'),
+    ('VERCEL_ENV', None),
+    ('VERCEL_TARGET_ENV', None),
+    ('VERCEL_ENV', 'production'),
+    ('VERCEL_TARGET_ENV', 'production'),
+    ('VERCEL_URL', 'external.invalid'),
+    ('VERCEL_PROJECT_PRODUCTION_URL', ORIGIN.removeprefix('https://')),
+    ('WORKOUT_AGENT_PREVIEW_DATABASE_URL', None),
+    ('WORKOUT_AGENT_PREVIEW_DATABASE_URL', ' '),
+    ('WORKOUT_AGENT_PREVIEW_DATABASE_URL', 'dbname=synthetic'),
+    ('WORKOUT_AGENT_PREVIEW_CLERK_ISSUER', None),
+    ('WORKOUT_AGENT_PREVIEW_CLERK_ISSUER', 'http://synthetic.invalid'),
+])
+def test_invalid_preview_starts_neither_default_store_nor_auth(configured, monkeypatch, key, value):
+    if value is None:
+        monkeypatch.delenv(key)
+    else:
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv('DATABASE_URL', 'dbname=legacy_synthetic host=unused.invalid')
+    monkeypatch.setenv('WORKOUT_OAUTH_ISSUER', 'https://legacy-synthetic.invalid')
+    with (patch.object(workout_app, 'PostgresWorkoutStore') as store,
+          patch.object(workout_app, 'OAuthTokenVerifier') as oauth,
+          patch.object(workout_app, 'SessionTokenVerifier') as session):
         api = workout_app.from_environment()
 
-    async def check(client):
-        assert (await client.get('/app')).status_code == 503
-        blocked = await client.post('/api/agent/chat', json={'message': CANONICAL})
-        assert blocked.headers['cache-control'] == 'no-store'
-        assert blocked.json()['error'] == 'agent_not_configured'
+        async def check(client):
+            page = await client.get('/app')
+            blocked = await client.post('/api/agent/chat', json={'message': CANONICAL})
+            return page, blocked
 
-    asyncio.run(visit(api, configured, check))
-    store.assert_not_called()
+        page, blocked = asyncio.run(visit(api, configured, check))
+
+    assert (store.call_count, store.return_value.initialize.call_count, oauth.call_count, session.call_count) == (
+        0, 0, 0, 0)
+    assert page.status_code == 503
+    assert blocked.headers['cache-control'] == 'no-store'
+    assert blocked.json()['error'] == 'agent_not_configured'
+
+
+def test_production_keeps_workout_but_never_builds_provider(configured, monkeypatch):
+    monkeypatch.setenv('VERCEL_ENV', 'production')
+    monkeypatch.setenv('VERCEL_TARGET_ENV', 'production')
+    capture = Capture()
+    monkeypatch.setattr('backend.agent_provider.httpx.AsyncClient', capture)
+
+    async def check(client):
+        page = await client.get('/app')
+        assert page.status_code == 200 and '/agent-chat.js' not in page.text
+        reply = await client.post('/api/agent/chat', json={'message': CANONICAL})
+        assert reply.status_code == 503 and reply.json()['error'] == 'agent_not_configured'
+        result = await client.post('/api/tool', json={'name': 'open_workout'})
+        assert result.json()['structuredContent']['routines']
+
+    with patch('backend.agent_preview.CloudflareProvider') as provider:
+        asyncio.run(visit(workout_app.from_environment(), configured, check))
+        provider.assert_not_called()
+    assert not capture.requests
 
 
 def test_live_product_path_sends_canonical_message_only(configured, monkeypatch, capsys):

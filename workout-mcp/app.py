@@ -12,7 +12,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from backend.agent_engine import AgentEngine
-from backend.agent_preview import preview_audit, preview_provider, preview_resource, uses_preview_workout
+from backend.agent_preview import (
+    preview_audit, preview_provider, preview_resource, uses_preview_workout, valid_preview_services,
+)
 from backend.agent_public import public_message
 from backend.agent_routes import add_agent_routes, agent_error
 from backend.agent_tools import ToolExecutor
@@ -113,15 +115,16 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
 def from_environment():
     enabled = os.getenv('WORKOUT_AGENT_ENABLED') == 'yes'
     if uses_preview_workout(os.environ):
-        dsn = os.getenv('WORKOUT_AGENT_PREVIEW_DATABASE_URL')
-        issuer = os.getenv('WORKOUT_AGENT_PREVIEW_CLERK_ISSUER')
-        resource = preview_resource(os.environ) or os.getenv('WORKOUT_MCP_RESOURCE_URL')
-        if not dsn or not issuer or not resource:
+        dsn = os.getenv('WORKOUT_AGENT_PREVIEW_DATABASE_URL', '')
+        issuer = os.getenv('WORKOUT_AGENT_PREVIEW_CLERK_ISSUER', '')
+        resource = preview_resource(os.environ)
+        audience = os.getenv('WORKOUT_AGENT_PREVIEW_CLERK_AUDIENCE') or None
+        if not resource or audience == resource or not valid_preview_services(dsn, issuer):
             return _unconfigured_workout(preview=True)
         return create_app(
             dsn, issuer=issuer, resource_url=resource,
             publishable_key=os.getenv('WORKOUT_AGENT_PREVIEW_CLERK_PUBLISHABLE_KEY'),
-            session_audience=os.getenv('WORKOUT_AGENT_PREVIEW_CLERK_AUDIENCE') or None,
+            session_audience=audience,
             equipment_read_only=os.getenv('WORKOUT_EQUIPMENT_READ_ONLY') == 'yes',
             agent_enabled=enabled, agent_provider=preview_provider(os.environ),
             agent_public_lookup=public_message, agent_mode='live', agent_observer=preview_audit,

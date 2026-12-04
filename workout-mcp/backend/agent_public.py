@@ -92,11 +92,26 @@ def _enum(field):
 PUBLIC_ROUTINES = _enum(ROUTINES)
 PUBLIC_EXERCISES = _enum(EXERCISES)
 GOAL_PHRASE = re.compile(
-    rf"({'|'.join(map(re.escape, PUBLIC_ROUTINES))})(?:의)? "
-    rf"({'|'.join(map(re.escape, PUBLIC_EXERCISES))})(?:의)? "
-    r'목표를 ([1-9][0-9]{0,2})세트, ([1-9][0-9]{0,2})~([1-9][0-9]{0,2})회, '
-    r'휴식 ([1-9][0-9]{0,3})초로 바꿔 줘\.'
+    rf"(?P<routine>{'|'.join(map(re.escape, PUBLIC_ROUTINES))})(?:의)? "
+    rf"(?P<exercise>{'|'.join(map(re.escape, PUBLIC_EXERCISES))})(?:의)? "
+    r'목표를 (?P<sets>[1-9][0-9]{0,2})세트, '
+    r'(?P<rep_min>[1-9][0-9]{0,2})~(?P<rep_max>[1-9][0-9]{0,2})회, '
+    r'휴식 (?P<rest_seconds>[1-9][0-9]{0,3})초로 바꿔 줘\.'
 )
+
+
+PARTIAL_GOALS = re.compile(
+    r'목표 세트만 (?P<sets>[1-9][0-9]{0,2})세트로|쉬는 시간만 (?P<rest_seconds>[1-9][0-9]{0,3})초로'
+)
+
+
+def goal_targets(message):
+    """Read explicitly requested target values from the supported public forms."""
+    match = GOAL_PHRASE.fullmatch(message) or PARTIAL_GOALS.search(message)
+    if match is None:
+        return {}
+    return {key: int(value) for key, value in match.groupdict().items()
+            if key not in ('routine', 'exercise') and value is not None}
 
 
 def public_message(message):
@@ -107,8 +122,8 @@ def public_message(message):
     match = GOAL_PHRASE.fullmatch(text)
     if match is None:
         return None
-    routine, exercise, *values = match.groups()
-    sets, low, high, rest = map(int, values)
+    routine, exercise = match.group('routine', 'exercise')
+    sets, low, high, rest = map(int, match.group('sets', 'rep_min', 'rep_max', 'rest_seconds'))
     if (low > high or not all(LIMITS[key][0] <= number <= LIMITS[key][1]
                               for key, number in zip(('sets', 'reps', 'reps', 'rest_seconds'),
                                                      (sets, low, high, rest)))):
