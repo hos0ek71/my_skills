@@ -1,0 +1,70 @@
+# WO-AGENT-01 B2 · 격리 클라우드 사전 확인과 로컬 회귀
+
+**종합 판정 `BLOCKED / NEEDS VERIFICATION`.** 코드 회귀는 통과했다. 실제 플랜·잔여량·격리 환경의 사전 조건을 확인하지 못해 클라우드 준비, 공개 문구 실호출과 비용 실측은 보류됐다.
+
+| 항목 | 값 |
+| --- | --- |
+| 기준 main 및 로컬 코드 검증 SHA | `5f2278a694482f582daee61f5c98aa218a1bf84e` |
+| B1 검토 HEAD · 이전 승인 명세 | `a6d0b520edc5ceb8890be3680fa2b0711930f82f` · `52568ea0bd22a7564e62f67c0e04317ef797a3c1` |
+| B2 명세 | [workout-agent-cloud-verification.md](../../workout-agent-cloud-verification.md) · `e850188ff0ef411665dfd91142dfa9160d913556` |
+| Preview 배포 ID · 배포 SHA | 미배포 |
+| 신규 클라우드 자원 · 환경변수 변경 · 실제 추론 요청 | 각각 0건 |
+
+## 실제 계정과 자원 확인
+
+| 대상 | 실제로 확인한 증거 | 진행 상태와 남은 조건 |
+| --- | --- | --- |
+| Workers AI | 기존 토큰 검증 HTTP 200, 활성 상태. 같은 설정으로 계정의 모델 카탈로그 GET HTTP 200 및 승인 모델 확인. 계정 구독 GET HTTP 403. Chrome 대시보드 제어 연결 불가. | **접근 불가.** 토큰의 활성 상태와 카탈로그 조회 권한을 확인했다. 실제 Workers 플랜, Paid 미가입, 토큰의 전체 권한 범위, 당일 사용량·잔여량과 계정의 Gateway 결제 설정은 미확인. 제품 코드는 공식 계정 REST로 직접 요청한다. |
+| Vercel | 연결된 팀 조회 성공. Workout 검색 결과 기존 프로젝트 1개와 신규 후보 0개. 대상 GitHub 저장소 연동 프로젝트 조회 결과 0개. 캐시된 CLI의 `whoami` 3건 모두 인증 실패. 현재 연결의 팀 메타데이터에는 요금제와 잔여량 필드가 없었다. | **차단.** 이전 조사에서 확인한 Hobby 상태는 당시 근거다. 현재 Hobby·사용량과 격리 프로젝트·Preview 보호·환경 스코프 재확인 및 인증된 CLI 또는 배포 권한이 필요하다. |
+| Neon | 연결 도구에서 Free 조직 1개와 기존 Workout 프로젝트 1개 확인. 별도 테스트 프로젝트는 조회 결과에 없었다. 현재 환경에 전용 Preview DSN 설정 없음. | **격리 자원 미준비.** 사용자 요청의 사전 조건 충족 후 새 빈 Free 프로젝트를 준비하거나 운영과 독립된 합성 프로젝트를 대조한다. 운영 DB에는 접속하지 않았다. |
+| Clerk | 현재 환경에 테스트 인스턴스 설정 없음. 프로젝트를 열거할 인증된 Clerk 연결을 확보하지 못했다. | **접근 불가.** 독립 Development 인스턴스 존재 여부, 무료 범위, 두 합성 계정과 생성된 Preview Origin의 세션 발급을 확인해야 한다. |
+
+재개에 필요한 Cloudflare 증거는 동일 계정의 **Manage Account → Billing → Subscriptions**에 표시된 Workers Free/Paid 상태와 **Workers AI 대시보드**의 오늘 UTC 사용량이다. 기존 추론 토큰의 권한을 넓히지 않는다. Vercel은 기존 계정의 안전한 CLI 로그인 또는 승인된 다른 배포 경로, Clerk는 테스트용 대시보드 접근이 남아 있다. 계정 ID, 토큰, 비밀값을 보고 또는 PR에 남기지 않는다. [Cloudflare 구독 화면](https://developers.cloudflare.com/billing/understand/how-billing-works/) · [Vercel Hobby](https://vercel.com/docs/plans/hobby) · [Neon Free](https://neon.com/pricing) · [Clerk 개발 인스턴스](https://clerk.com/docs/guides/development/managing-environments)
+
+### 무료 사용량 예산
+
+공식 기준은 Free 일일 **10,000 Neurons**, 매일 **00:00 UTC / 09:00 KST** 초기화다. 승인 모델 단가는 입력 100만 토큰당 **9,091**, 출력 100만 토큰당 **27,273 Neurons**다. 공식 모델 페이지의 Function Calling과 Chat Completions 호환 경로를 대조했다. [Workers AI 요금](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [한도](https://developers.cloudflare.com/workers-ai/platform/limits/) · [승인 모델](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/) · [REST 경로](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)
+
+고정 64건, 기본 연결 확인 1건, 두 화면 폭의 조회·분석·비교·제안 최대 8건, 독립 실행 확인 1건으로 공개 추론 **최대 74건**을 계획했다. 승인·저장 및 비공개 입력은 추론을 호출하지 않아야 한다. 비공개 입력 부정 사례 10건이 예기치 않게 이 경계를 통과했을 경우의 여유량을 합쳐 84건으로 잡았다. 호출당 입력 2,048토큰과 출력 최대 512토큰 가정으로 74건 약 **2,411 Neurons**, 여유량을 포함하면 약 **2,737 Neurons**다. 실행 전 같은 UTC 날짜의 잔여량을 재확인할 때 약 **2,800 Neurons**를 계획 기준으로 쓴다. 입력 가정과 여유량은 예상치이며 실제 사용량·과금이나 강제 상한을 의미하지 않는다. 기존 2,500 Neurons 추정에 기본 연결과 독립 실행 확인 및 부정 사례 여유량을 반영했다.
+
+## 제품 경로와 검증 방법
+
+`/app` 브라우저는 Clerk 세션의 Bearer와 현재 Origin으로 Vercel의 `/api/agent/chat`을 호출한다. 서버는 Preview 호스트, 설정, 서명과 인증 범위를 확인한다. `public_message()`가 승인 공개 문구로 검증·재구성한 요청만 Cloudflare의 Gemma에 보낸다. `AgentEngine`은 반환된 Function Calling 전체와 근거를 검증하며, `ToolExecutor`는 현재 계정·루틴 버전의 Workout 서비스를 호출한다. Neon 조회 결과와 제안은 브라우저에만 반환한다. 변경은 별도 승인 화면에서 `flush()` 성공 후 `/api/agent/confirm`을 호출할 때 적용된다. 기존 화면은 최신 루틴을 조회하고 해당 날짜의 초안과 병합한다. [앱](../../../../workout-mcp/app.py#L115) · [Agent HTTP](../../../../workout-mcp/backend/agent_routes.py#L50) · [엔진](../../../../workout-mcp/backend/agent_engine.py#L164) · [브라우저 승인](../../../../workout-mcp/frontend/agent-chat.js#L319)
+
+실측 준비가 되면 하나의 생성 Preview 호스트에 대해 시험 요청을 직렬로 실행한다. 계정별 독립 합성 상태에서 서버 감사의 `validated_calls`와 실행 여부, 응답의 상태, 조회 결과 및 격리 DB의 버전·제안 행을 대응시킨다. 토큰 발급은 불리언만 기록한다. 각 시도에 대한 감사 근거가 조회되지 않으면 모델 호출 일치 성공으로 집계하지 않는다. 필요한 원격 평가 실행기는 접근 보호와 실제 Clerk 세션 형태를 확인하고 채점기 테스트를 먼저 마련한 뒤 작성한다. 현재는 기존 로컬 평가기만 실행했다.
+
+| 시나리오 | 준비 → 실행 → 검증 | 상태 |
+| --- | --- | --- |
+| 기본 연결 | 전용 Preview에서 두 합성 Clerk 계정과 빈 DB를 준비 → 로그인과 합성 기록 저장, 승인 모델 공개 요청, 미인증 요청 → Vercel 호스트·서명·계정 격리 및 실제 조회를 대조 | 미실행 · B2-04 |
+| A·B·C 조회 | 합성 루틴·풀업·하이로우 이력 준비 → 모바일과 데스크톱에서 특정 루틴, 풀업 및 두 기구 비교 → 실제 도구·인자, 계정 이력, 미지정 기구 구분과 표시 수치 대조 | 미실행 · B2-06/AC-12 |
+| D 변경 | 기존 합성 초안을 입력 → 기구 추가 미리보기 후 명시적 승인 → 미리보기 시 루틴 버전 불변, 승인 후 1회 증가와 그룹화, 세트·초안·확정 기록 대조 | 미실행 · B2-06/AC-12 |
+| E 계정·재시도 | 두 계정과 유효한 테스트 제안을 준비 → 교차 토큰, 채팅 승인 문구, 승인 응답 유실 및 계정 전환 → 권한 위반 0건, 멱등 재시도와 늦은 응답 폐기 확인 | 미실행 · B2-06/AC-07 |
+| F 비공개 입력 | 연락처·URL·실제 수행값 형식 등 합성 부정 입력 10개 이상 준비 → Preview 채팅 전송 → 공급자 진입·신규 제안 0건을 감사와 DB에서 확인 | 미실행 · B2-06/AC-07 |
+| 지연·무료량 | 실제 64건의 원격 HTTP 시간 재사용 → 브라우저 요청부터 표시까지 따로 측정 → 전체·정상 p50/p95, 기한 초과, 계정 Neurons 전후 및 청구 비교 | 미실행 · B2-07/08/AC-11 |
+| MacBook 비의존 | 승인된 다른 기기 또는 원격 실행기에서 보호된 Preview에 접속 → 실제 모델 도구와 DB 조회 → 로컬 환경 종료 여부와 실행 위치를 증거로 대조 | 코드상 클라우드 연결 경로 확인. 별도 기기 실행 및 MacBook 종료 실증 미실행 · B2-09 |
+
+## 실행한 로컬 검증
+
+| 검사 | 실제 결과 |
+| --- | --- |
+| `python -m pytest -q tests` | **216개 테스트·114개 서브테스트 통과**, 건너뜀 0. 잠금 의존성, 로컬 격리 PostgreSQL·Chromium. |
+| 기존 오프라인 격리 HTTP | **64/64건 통과**. 기존 명확 32/32와 새 명확 16/16, 모호 16/16. 모호한 사례의 서비스 실행·신규 제안·토큰 각각 0건. 타임아웃 0, 로컬 p50 18ms, p95 30ms. [이번 오프라인 증거](b2-offline-http.jsonl) |
+| 오프라인 평가기 | `python3 -m unittest discover -s docs/tasks/evidence/wo-agent-01` 8건 통과. |
+| 기본 보안 검사 | `./scripts/security-check.sh` 통과. 기본 모드의 Git 이력·확장 Semgrep·파일 스냅샷 전용 검사 제외 항목은 스크립트 정책에 따랐다. |
+| Git 대조 | `git diff --check` 통과. B1 검토 SHA와 병합 main 사이 Workout 코드, 모델 정의·평가 파일 동일. B2 작업에는 명세·검증 증거만 추가한다. |
+
+기존 [공개 입력 경계와 Preview 구성 테스트](../../../../workout-mcp/tests/test_agent_preview.py), [계정·목표값·도구 검증 테스트](../../../../workout-mcp/tests/test_agent.py), [사용자 승인·초안·공급자 장애 브라우저 테스트](../../../../workout-mcp/tests/test_agent_web.py)를 모두 포함한다. 모의 429·401·503·타임아웃·잘못된 응답·키 누락의 오류 격리, 승인 및 초안 보존은 이 회귀 범위에서 확인했다. 새 제품 코드와 신규 테스트 함수가 없어 RED/GREEN 추가 기록은 없다.
+
+## 완료 기준별 판정
+
+| 기준 | 판정 |
+| --- | --- |
+| AC-07 | 로컬 합성 검증 통과. 실제 Preview에서 부정 입력 외부 전송 및 계정 경계 미검증. |
+| AC-08 | 전체 로컬 회귀 통과. 최신 PR HEAD의 실제 필수 CI는 PR에 기록한다. |
+| AC-09 | **BLOCKED.** Workers Free 실계정 및 격리 Preview 연결, 실제 모델과 MacBook 종료 시 검증 미실행. |
+| AC-10 | **BLOCKED.** 실제 모델 시도 0건. 로컬 64건은 실모델 정답률로 집계하지 않는다. |
+| AC-11 | **BLOCKED.** 클라우드 종단 지연·실측 사용량·추가 비용 판정 미실행. |
+| AC-12 | **BLOCKED.** Clerk Development를 사용한 실제 화면과 DB 검증 미실행. 실측 스크린샷 없음. |
+| AC-13 | 로컬 장애 주입 회귀 통과. 실제 Free 플랜 및 연결 상태 미검증. |
+
+이번 변경은 안전하게 확보한 정보와 로컬 결과만 Draft PR에 올리는 방식으로 진행했다. 생성하거나 변경한 테스트 클라우드 자원이 0건이어서 활성화 해제·정리 대상은 없다. 재개 시 검증용 프로젝트의 Preview Agent만 비활성화하고 코드를 재현할 명세와 환경변수 이름을 남긴다.
