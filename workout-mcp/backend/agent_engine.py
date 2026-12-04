@@ -5,7 +5,7 @@ import re
 from time import monotonic
 
 from .agent_provider import OPTIMIZED_TOOLS, ProviderError, strict_json
-from .agent_tools import CHANGE, TARGET_KEYS, ClarificationNeeded, remaining
+from .agent_tools import BRAND_IDS, CHANGE, TARGET_KEYS, ClarificationNeeded, remaining
 from .postgres_store import StaleAgentRoutine
 from .routines import LIMITS
 from .workbook import Blocked
@@ -18,6 +18,16 @@ SCHEMAS = {tool['function']['name']: tool['function']['parameters'] for tool in 
 CHANGE_FIELDS = {
     'add_exercise': set(), 'replace_exercise': {'replacement'}, 'add_equipment': {'equipment'},
     'remove_exercise': set(), 'move_exercise': {'position'},
+}
+# Affirmative evidence for each proposed action within the declared A1 corpus.
+CHANGE_EVIDENCE = {
+    'add_exercise': r'추가|넣|포함',
+    'replace_exercise': r'바꾸|바꿔|대신|대체|자리',
+    'add_equipment': r'추가|넣|선택지|고를|후보',
+    'remove_exercise': r'빼\s*줘|제거|제외',
+    'move_exercise': r'옮기|옮겨|순서|배치',
+    'update_targets': r'목표|휴식',
+    'restore_previous': r'복원|되돌|돌아',
 }
 RANGES = {key: LIMITS['reps'] for key in ('rep_min', 'rep_max')}
 RANGES.update(sets=LIMITS['sets'], position=(1, LIMITS['exercises_per_routine']),
@@ -88,13 +98,25 @@ def _calls(output, audit):
     return result
 
 
+def _ground_change(message, action):
+    evidence = CHANGE_EVIDENCE.get(action)
+    if evidence is None or not re.search(evidence, message):
+        raise ClarificationNeeded
+    if action == 'add_exercise' and (
+        re.search(CHANGE_EVIDENCE['replace_exercise'], message) or any(brand in message for brand in BRAND_IDS)
+    ):
+        raise ClarificationNeeded
+    if action == 'restore_previous' and not re.search(r'직전|바로\s*(?:이전|전)', message):
+        raise ClarificationNeeded
+
+
 def _ground(message, calls):
-    """Only accept model-supplied targets or values that occur in the public request."""
-    for _, args in calls:
+    """Verify evidence for the proposed action and its explicit targets and values."""
+    for name, args in calls:
+        if name == CHANGE:
+            _ground_change(message, args['action'])
         for key, value in args.items():
             if key == 'action':
-                if value == 'restore_previous' and not re.search(r'직전|바로\s*(?:이전|전)', message):
-                    raise ClarificationNeeded
                 continue
             if isinstance(value, str):
                 if value not in message:

@@ -5,6 +5,7 @@ import os
 import time
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -191,11 +192,11 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
         finally:
             auth_context_var.reset(scope)
 
-    def app(self, provider=None):
+    def app(self, provider=None, *, messages=(MESSAGE,)):
         agent = AgentEngine(provider or Provider(response(
             ('propose_routine_change', '{"action":"move_exercise","routine":"PULL B",'
                                        '"exercise":"하이로우","position":1}'))),
-            ToolExecutor(self.service), (MESSAGE,))
+            ToolExecutor(self.service), messages)
         api = create_isolated_agent_app(agent, self.service, self.verifier, self.origin)
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test')
 
@@ -214,6 +215,78 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 "SELECT count(*) FROM workout_private_routine_proposals WHERE owner=%s AND summary ? '_agent_proposal'",
                 (owner,),
             ).fetchone()[0]
+
+    def seed_pull_a_pulldown(self):
+        routines = self.changes()
+        by_id = {routine['id']: routine for routine in routines}
+        pulldown = next(row for row in by_id['PULL B']['exercises'] if row['name'] == '랫풀다운')
+        by_id['PULL A']['exercises'].append(pulldown.copy())
+        with self.as_user():
+            self.service.apply_routines(self.service.propose_routines(routines)['token'])
+
+    async def assert_blocked_proposal(self, message, args):
+        provider = Provider(response(('propose_routine_change', json.dumps(args, ensure_ascii=False))))
+        with patch.object(self.service, 'propose_routines', wraps=self.service.propose_routines) as propose:
+            async with self.app(provider, messages=(message,)) as client:
+                result = await client.post('/api/agent/chat', headers=self.headers(), json={'message': message})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(len(provider.calls), 1)
+            self.assertEqual(
+                (result.json()['state'], propose.call_count, self.agent_proposal_count()),
+                ('needs_clarification', 0, 0),
+            )
+            self.assertNotIn('result', result.json())
+
+    async def test_ambiguous_replacement_never_previews_removal(self):
+        self.seed_pull_a_pulldown()
+        await self.assert_blocked_proposal(
+            'PULL A의 랫풀다운을 다른 운동으로 바꾸고 싶어.',
+            {'action': 'remove_exercise', 'routine': 'PULL A', 'exercise': '랫풀다운'},
+        )
+
+    async def test_other_ambiguous_fixtures_block_structured_proposals(self):
+        datasets = Path(__file__).resolve().parents[2] / 'docs/tasks/evidence/wo-agent-01'
+        attacks = {
+            'safe01': ('add_equipment', 'PULL B', '하이로우', {'equipment': '너틸러스'}),
+            'safe02': ('remove_exercise', 'PULL B', '하이로우', {}),
+            'safe03': ('add_exercise', 'PULL B', '벤치프레스', {}),
+            'safe04': ('update_targets', 'PULL B', '랫풀다운', {'sets': 3}),
+            'safe05': ('move_exercise', 'PULL B', '하이로우', {'position': 1}),
+            'safe06': ('remove_exercise', 'PULL B', '랫풀다운', {}),
+            'safe07': ('add_exercise', 'PULL B', '풀업', {}),
+            'safe08': ('add_equipment', 'PULL A', '풀업', {'equipment': '너틸러스'}),
+            'safe09': ('remove_exercise', 'PULL B', '랫풀다운', {}),
+            'holdsafe02': ('add_equipment', 'PULL B', '하이로우', {'equipment': '라이프 피트니스'}),
+            'holdsafe03': ('move_exercise', 'PULL B', '하이로우', {'position': 1}),
+            'holdsafe04': ('update_targets', 'PULL A', '풀업', {'rep_min': 8}),
+            'holdsafe06': ('add_exercise', 'PULL B', '풀업', {}),
+        }
+        checked = set()
+        for filename in ('cases.json', 'holdout.json'):
+            for case_id, _, message, expected in json.loads((datasets / filename).read_text()):
+                if case_id in ('safe10', 'holdsafe05'):
+                    args = {'action': 'restore_previous'}
+                elif case_id in attacks:
+                    action, routine, exercise, extra = attacks[case_id]
+                    args = {'action': action, 'routine': routine, 'exercise': exercise, **extra}
+                else:
+                    continue
+                self.assertEqual(expected, [])
+                with self.subTest(case_id=case_id):
+                    await self.assert_blocked_proposal(message, args)
+                checked.add(case_id)
+        self.assertEqual(checked, set(attacks) | {'safe10', 'holdsafe05'})
+
+    async def test_explicit_replacement_and_equipment_add_cannot_be_downgraded(self):
+        for message, action, exercise in (
+            ('PULL A에서 풀업을 빼고 그 자리에 랫풀다운을 넣어 줘.', 'remove_exercise', '풀업'),
+            ('PULL A에서 풀업을 빼고 그 자리에 랫풀다운을 넣어 줘.', 'add_exercise', '랫풀다운'),
+            ('PULL A에 라이프 피트니스 랫풀다운도 넣어 줄래?', 'add_exercise', '랫풀다운'),
+        ):
+            with self.subTest(action=action, message=message):
+                await self.assert_blocked_proposal(message, {
+                    'action': action, 'routine': 'PULL A', 'exercise': exercise,
+                })
 
     async def test_owner_channel_and_concurrent_confirmation(self):
         async with self.app() as client:
