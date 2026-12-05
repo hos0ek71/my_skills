@@ -241,11 +241,13 @@ def read_rows(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-def first_day_winners(path, next_day=None):
+def first_day_winners(path, next_day=None, *, allow_dec5=False):
     rows = read_rows(path)
     winners = select_candidates(rows)
     days = {date.fromisoformat(row['utc_date']) for row in rows}
-    if len(days) != 1 or (next_day is not None and max(days) >= date.fromisoformat(next_day)):
+    requested = date.fromisoformat(next_day) if next_day is not None else None
+    approved_same_day = allow_dec5 and requested == date(2026, 12, 5) and days == {requested}
+    if len(days) != 1 or (requested is not None and max(days) >= requested and not approved_same_day):
         raise ValueError('phase two requires complete first-day evidence and a later UTC date')
     return winners
 
@@ -272,13 +274,15 @@ def main():
     parser.add_argument('--records', type=Path)
     parser.add_argument('--legacy-source', type=Path)
     parser.add_argument('--utc-date')
+    parser.add_argument('--allow-same-day-2026-12-05', action='store_true', dest='allow_dec5',
+                        help='allow the approved phase-two run on the first phase’s UTC date of 2026-12-05')
     parser.add_argument('--confirmed-free', action='store_true')
     parser.add_argument('--used-today', type=float)
     args = parser.parse_args()
     try:
         if args.phase == 2 and args.first_day is None:
             raise ValueError('phase two requires first-day records')
-        winners = first_day_winners(args.first_day, args.utc_date) if args.phase == 2 else {}
+        winners = first_day_winners(args.first_day, args.utc_date, allow_dec5=args.allow_dec5) if args.phase == 2 else {}
         plan = phase_one() if args.phase == 1 else phase_two(winners)
         if args.mode == 'manifest':
             print(json.dumps(manifest(args.phase, plan), ensure_ascii=False, sort_keys=True, indent=2))

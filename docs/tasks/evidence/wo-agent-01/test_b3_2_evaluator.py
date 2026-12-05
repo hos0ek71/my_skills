@@ -2,9 +2,11 @@ import asyncio
 from collections import Counter
 from datetime import date
 import json
+from pathlib import Path
 import unittest
+from unittest.mock import patch
 
-from b3_2_evaluator import attempt, neuron_totals, stop_reason, summary
+from b3_2_evaluator import attempt, first_day_winners, neuron_totals, read_rows, stop_reason, summary
 from b3_2_plan import accept_combination, phase_one, phase_two, preflight_error, select_candidates
 from backend.agent_contract import COMPARE, schemas
 from backend.agent_engine import AgentEngine, validate_plan
@@ -36,6 +38,20 @@ def result(sample, outcome=None, *, syntax=False, wrong_add=False, elapsed=1000,
 
 
 class ExperimentPlanTests(unittest.TestCase):
+    def test_same_day_exception_is_explicit_and_limited_to_december_5(self):
+        path = Path(__file__).with_name('b3-2-live-phase1.jsonl')
+        expected = {'restore': 'B'}
+        self.assertEqual(first_day_winners(path, '2026-12-06'), expected)
+        with self.assertRaises(ValueError):
+            first_day_winners(path, '2026-12-05')
+        self.assertEqual(first_day_winners(path, '2026-12-05', allow_dec5=True), expected)
+        with self.assertRaises(ValueError):
+            first_day_winners(path, '2026-12-04', allow_dec5=True)
+        rows = [dict(row, utc_date='2026-12-06') for row in read_rows(path)]
+        with patch('b3_2_evaluator.read_rows', return_value=rows):
+            with self.assertRaises(ValueError):
+                first_day_winners(path, '2026-12-06', allow_dec5=True)
+
     def test_exact_cohorts_and_later_day_cap(self):
         one = phase_one()
         two = phase_two({'comparison': 'C', 'equipment': 'B', 'restore': 'C'})
