@@ -90,7 +90,7 @@ B2 `equip01`은 822ms에 `propose_routine_change(action=add_exercise, routine=PU
 
 81/84건이 사용량을 반환했다. 입력 **55,208**, 출력 **2,729**, 총 **57,937토큰**으로 공식 단가를 적용하면 **576.32 Neurons**다. 타임아웃 3건의 토큰은 추정에서 빠져 있다. 사용량을 확인한 요청의 최대는 입력 691, 출력 51토큰이었다. 실험 전 예상은 2,737 Neurons, 25% 여유 포함 약 3,422 Neurons였다. 토큰 추정과 계정 집계, 실제 청구 검증을 구분한다.
 
-사용자가 제공한 사후 대시보드 화면의 `Neurons used today`는 **410.8/10,000**이었다. 관찰한 계정 사용량은 사전 0에서 **410.8 Neurons 증가**, 잔여 **9,589.2**다. 이 값은 당시 화면의 계정 집계다. 토큰 기반 추정 576.32와 다른 이유나 집계 지연 여부는 확인하지 못했다. 공식 무료 한도 이내였다는 점은 확인했다. 05:33:20 UTC에 청구 내역과 Billable Usage 읽기 전용 API도 각각 HTTP 403을 반환했다. 사용량 화면에 청구액이 없으므로 Billing 화면의 실제 청구 표시는 미확인이다. [Cloudflare 청구 확인 경로](https://developers.cloudflare.com/billing/understand/how-billing-works/)
+사용자가 제공한 사후 대시보드 화면의 `Neurons used today`는 **410.8/10,000**이었다. 관찰한 계정 사용량은 사전 0에서 **410.8 Neurons 증가**, 잔여 **9,589.2**다. 이 값은 당시 화면의 계정 집계다. 토큰 기반 추정 576.32와 다른 이유나 집계 지연 여부는 확인하지 못했다. 공식 무료 한도 이내였다는 점은 확인했다. 05:33:20 UTC에 청구 내역과 Billable Usage 읽기 전용 API는 각각 HTTP 403을 반환했다. 이후 사용자가 제공한 Billing 화면에서 **Workers Free 활성, Paid 미가입, 결제수단 없음**을 확인했다. 제공 화면의 계정은 로컬 추론 설정과 메모리 내에서 대조해 일치했으며, 계정 ID와 스크린샷은 검증 자료에 저장하지 않았다. Invoices는 전체 상태에서 **No invoices**, Billable Usage의 보이는 영역에는 청구 데이터가 표시되지 않았다. 화면은 일별 갱신이라고 안내한다. **확인 시점의 추가 청구 표시 0건**이며 실제 사용량과 토큰 추정치 모두 공식 무료 한도 안이다. [Cloudflare 청구 확인 경로](https://developers.cloudflare.com/billing/understand/how-billing-works/)
 
 | 후보 | 예상 이점 | 검증할 제약 |
 | --- | --- | --- |
