@@ -84,3 +84,30 @@ RED는 `cd workout-mcp && python -m pytest -q tests/test_agent_tool_structure.py
 | AC-6 | 로컬 기준 및 기존 증거 확인. 최종 CI 상태는 Draft PR에 기록한다. |
 
 D는 A에 복원 설명 B만 결합한다. 통합 재검증의 기존 64건과 신규 합성 16건에서 정해진 채택 조건을 만족하기 전에는 제품 A를 유지한다. 이번 실행은 로컬 품질 비교이며 Preview 종단과 운영 준비의 판정은 후속 단계에 남는다.
+
+## PR #18 독립 코드 리뷰 P1-01 · 단일 브랜드 조회
+
+| 구분 | 코드 SHA |
+| --- | --- |
+| Gemma 1차 실측 | `70892a667a847ba10551a9306d5b7ed3959ef3f8` |
+| 독립 리뷰 대상 | `2aca2f5eb27e0ba828a7744754b2771430d6655f` |
+| P1-01 수정 | `3d1688dfc811f10f964da82313cb16ff95f67bf3` |
+
+“너틸러스 하이로우의 최근 운동 기록을 확인해 줘.” 요청에서 모델이 `get_progress(exercise="하이로우")`를 반환하면 기존 공통 검증은 제공된 인자만 검사했다. 실제 서비스는 기구 필터 없는 진행 조회를 한 번 실행했다. 수정한 [`_ground`](../../../../workout-mcp/backend/agent_engine.py#L135-L139)는 공개 요청에 지원 브랜드가 하나 있으면 `get_progress`의 `equipment`가 그 브랜드와 일치하는지 검사한다. 누락과 불일치는 공통 경계에서 `needs_clarification`으로 처리한다. 두 브랜드 비교와 브랜드 없는 일반 종목 조회는 기존 경로를 사용한다.
+
+| 테스트 | 시나리오와 검증 | 결과 |
+| --- | --- | --- |
+| [`test_get_progress_preserves_the_requested_brand_for_all_profiles`](../../../../workout-mcp/tests/test_agent.py#L594) | 너틸러스 요청에 누락·라이프 피트니스·너틸러스를 반환하고 일반 요청에는 브랜드를 생략한다. A·B·C 각각에서 API 응답, 실제 진행 조회 인자, 서비스 호출 수, DB 제안 수와 응답 토큰을 검사한다. | RED에서 누락 시 프로필마다 일반 조회 1회. GREEN에서 누락·불일치 시 도구 서비스·신규 제안·토큰 발급 각 0건. 정확한 브랜드와 일반 조회는 기존 인자로 1회 실행. |
+| [`test_direct_progress_plan_preserves_the_requested_brand`](../../../../workout-mcp/tests/test_agent_tool_structure.py#L67) | 동일 네 조합의 정규화 계획을 `validate_plan`에 전달한다. | RED에서 누락 입력 검증 통과. GREEN에서 누락·불일치에 `ClarificationNeeded`, 정확한 브랜드와 일반 조회는 검증 통과. |
+
+격리 PostgreSQL에서 `python -m pytest -q tests/test_agent.py tests/test_agent_tool_structure.py -k 'preserves_the_requested_brand'`를 실행했다. RED에서 프로필별 3건과 직접 계획 1건이 실패했고, GREEN에서 5개 테스트와 12개 서브테스트가 통과했다. 차단 응답은 결과 본문을 제공하지 않았고, 내부 루틴 버전 스냅샷 1회는 도구 서비스 실행과 분리해 확인했다.
+
+### 저장된 1차 실측에 대한 영향
+
+[원본 141행](b3-2-live-phase1.jsonl)의 계획 순서를 `phase_one()`으로 대조했다. 저장된 공통 정규화 계획 110건을 각각 리뷰 대상 엔진과 수정 엔진의 `validate_plan`에 입력해 109건 통과, 1건 추가 확인으로 같은 결과를 얻었다. 나머지 31건은 정규화된 계획이 없다. 단일 브랜드 대조군은 A 6/6, C 5/6이고 C의 나머지 1건은 타임아웃이다. 성공한 11건에는 요청한 브랜드가 명시돼 있었다.
+
+원본 행과 집계 파일, 후보 도구 정의 및 채택 기준을 동일하게 유지했다. `select_candidates(rows)`는 복원 설명 B만 반환했다. 2차 manifest SHA-256은 `c0fef0e2c30f2c76bbf9ecab454fc86a9f23b72b537bce5aefb097df151d785a`로 유지됐다. 이 대조는 저장된 계획의 검증 재생이다. 모델 원문은 저장되지 않았으며 지연은 1차 실측 당시 관찰값이다. 1차 실호출 재실행은 0회다. 2차 실측은 수정 검토 후 승인된 별도 UTC 날짜 및 당일 잔여 7,900 Neurons 조건에서 수행한다.
+
+### 수정 후 전체 검증
+
+격리 PostgreSQL·Chromium에서 `python -m pytest -q tests` 232개 및 서브테스트 135개가 통과했다. `isolated_http.py`의 고정 64개 전수 오프라인 평가에서 명확 48/48, 추가 확인 16/16, 타임아웃 0건이었다. B3-2 평가기 6개, 기존 평가기 8개 및 기준 체크아웃의 B3-1 진단 9개, 기본 보안 검사와 `git diff --check`를 통과했다.
