@@ -63,6 +63,16 @@ def test_replace_plan_verifies_direction_for_all_profiles(profile):
                 assert executor.execute.call_count == (1 if args is correct else 0)
 
 
+@pytest.mark.parametrize(('message', 'args', 'expected'), agent_fixture.PROGRESS_BRAND_CASES)
+def test_direct_progress_plan_preserves_the_requested_brand(message, args, expected):
+    plan = [('get_progress', args)]
+    if expected == 'needs_clarification':
+        with pytest.raises(ClarificationNeeded):
+            validate_plan(message, plan)
+    else:
+        validate_plan(message, plan)
+
+
 def test_cloudflare_request_and_engine_use_the_same_candidate_schema():
     request_bodies = []
 

@@ -134,6 +134,8 @@ def _ground(message, calls):
                     raise ClarificationNeeded
         elif not re.search(READ_EVIDENCE[name], message):
             raise ClarificationNeeded
+        elif name == 'get_progress' and len(brands) == 1 and args.get('equipment') not in brands:
+            raise ClarificationNeeded
         for key, value in args.items():
             if key == 'action' or key in TARGET_KEYS:
                 continue

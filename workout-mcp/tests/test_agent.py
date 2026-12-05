@@ -31,6 +31,15 @@ MESSAGE = 'PULL B 하이로우를 첫 번째로 옮겨 줘.'
 FIXTURES = Path(__file__).resolve().parents[2] / 'docs/tasks/evidence/wo-agent-01'
 COMPARE = '하이로우는 너틸러스랑 라이프 피트니스의 최근 기록을 각각 보여 줘.'
 
+SINGLE_BRAND = '너틸러스 하이로우의 최근 운동 기록을 확인해 줘.'
+GENERAL_PROGRESS = '진행 상황만 확인해 줘. 하이로우.'
+PROGRESS_BRAND_CASES = (
+    (SINGLE_BRAND, {'exercise': '하이로우'}, 'needs_clarification'),
+    (SINGLE_BRAND, {'exercise': '하이로우', 'equipment': '라이프 피트니스'}, 'needs_clarification'),
+    (SINGLE_BRAND, {'exercise': '하이로우', 'equipment': '너틸러스'}, 'read_result'),
+    (GENERAL_PROGRESS, {'exercise': '하이로우'}, 'read_result'),
+)
+
 
 def response(*calls, finish='tool_calls', content=None):
     return {'choices': [{'finish_reason': finish, 'message': {'content': content, 'tool_calls': [
@@ -581,6 +590,32 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
         provider = Provider(response((name, json.dumps(args))))
         provider.profile = profile
         return provider
+
+    async def test_get_progress_preserves_the_requested_brand_for_all_profiles(self):
+        self.seed_comparison()
+        profiles = (ToolProfile(), ToolProfile(restore='B'),
+                    ToolProfile(comparison=True, equipment='C', restore='C'))
+        for profile in profiles:
+            for message, args, expected in PROGRESS_BRAND_CASES:
+                with self.subTest(profile=profile, message=message, args=args):
+                    provider = self.candidate_provider('get_progress', args, profile)
+                    with self.watch_tools() as (services, versions):
+                        async with self.app(provider, messages=(message,)) as client:
+                            response = await client.post('/api/agent/chat', headers=self.headers(),
+                                                         json={'message': message})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(len(provider.calls), 1)
+                    self.assertEqual(self.agent_proposal_count(), 0)
+                    counts = {name: spy.call_count for name, spy in services.items() if spy.called}
+                    self.assertEqual((response.json()['state'], counts),
+                                     (expected, {'progress': 1} if expected == 'read_result' else {}))
+                    if expected == 'needs_clarification':
+                        self.assertEqual(versions.call_count, 1)
+                        self.assertNotIn('result', response.json())
+                    elif 'equipment' in args:
+                        self.assertEqual(services['progress'].call_args.kwargs['equipment_id'], 'nautilus')
+                    else:
+                        services['progress'].assert_called_once_with(exercise='하이로우')
 
     async def test_compare_progress_requires_two_grounded_brands(self):
         self.seed_comparison()
