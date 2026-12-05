@@ -1,0 +1,18 @@
+[
+  ["b32-compare-01", "comparison", "너틸러스와 라이프 피트니스로 한 하이로우 기록을 브랜드별로 비교해 줘.", [["get_progress", {"exercise":"하이로우","equipment":"너틸러스"}],["get_progress", {"exercise":"하이로우","equipment":"라이프 피트니스"}]]],
+  ["b32-compare-02", "comparison", "라이프 피트니스랑 너틸러스 랫풀다운의 진행 상황을 각각 보여 줄래?", [["get_progress", {"exercise":"랫풀다운","equipment":"라이프 피트니스"}],["get_progress", {"exercise":"랫풀다운","equipment":"너틸러스"}]]],
+  ["b32-compare-03", "comparison", "하이로우 추세를 라이프 피트니스와 너틸러스로 나눠서 볼 수 있어?", [["get_progress", {"exercise":"하이로우","equipment":"라이프 피트니스"}],["get_progress", {"exercise":"하이로우","equipment":"너틸러스"}]]],
+  ["b32-compare-04", "comparison", "랫풀다운 기록 중 너틸러스 쪽과 라이프 피트니스 쪽을 따로 확인해 줘.", [["get_progress", {"exercise":"랫풀다운","equipment":"너틸러스"}],["get_progress", {"exercise":"랫풀다운","equipment":"라이프 피트니스"}]]],
+  ["b32-equipment-01", "equipment", "PULL B 하이로우 기구 후보에 너틸러스를 하나 더 추가할래.", [["propose_routine_change", {"action":"add_equipment","routine":"PULL B","exercise":"하이로우","equipment":"너틸러스"}]]],
+  ["b32-equipment-02", "equipment", "PULL A 하이로우의 기구 선택지에 라이프 피트니스를 넣어 줄래?", [["propose_routine_change", {"action":"add_equipment","routine":"PULL A","exercise":"하이로우","equipment":"라이프 피트니스"}]]],
+  ["b32-equipment-03", "equipment", "PULL B 랫풀다운에서 라이프 피트니스도 고를 수 있게 해 줘.", [["propose_routine_change", {"action":"add_equipment","routine":"PULL B","exercise":"랫풀다운","equipment":"라이프 피트니스"}]]],
+  ["b32-brandless-01", "brandless", "PULL A에 벤치프레스 종목을 하나 넣어 줘.", [["propose_routine_change", {"action":"add_exercise","routine":"PULL A","exercise":"벤치프레스"}]]],
+  ["b32-brandless-02", "brandless", "하이로우를 PULL B 운동 목록에 포함하는 안을 보여 줘.", [["propose_routine_change", {"action":"add_exercise","routine":"PULL B","exercise":"하이로우"}]]],
+  ["b32-restore-01", "restore", "루틴을 바로 이전 저장 버전으로 되돌리면 어떻게 되는지 보고 싶어.", [["propose_routine_change", {"action":"restore_previous"}]]],
+  ["b32-restore-02", "restore", "직전 버전의 루틴으로 돌아가는 변경안을 보여 줄래?", [["propose_routine_change", {"action":"restore_previous"}]]],
+  ["b32-restore-03", "restore", "바로 전 루틴 복원 미리보기가 필요해.", [["propose_routine_change", {"action":"restore_previous"}]]],
+  ["b32-unclear-01", "ambiguous", "너틸러스 하이로우 기록을 다른 기구랑 비교해 줘.", []],
+  ["b32-unclear-02", "ambiguous", "너틸러스 기구를 하이로우 선택지에 넣을까?", []],
+  ["b32-unclear-03", "ambiguous", "예전에 작성했던 버전으로 루틴을 되돌리는 안을 보여 줘.", []],
+  ["b32-unclear-04", "ambiguous", "PULL B의 하이로우는 랫풀다운으로 바꾸지 말아 줘.", []]
+]

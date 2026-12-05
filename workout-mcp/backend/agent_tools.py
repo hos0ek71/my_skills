@@ -50,14 +50,15 @@ class ToolExecutor:
             return {'state': 'awaiting_approval' if result['state'] == 'proposed' else 'unchanged',
                     'result': {key: result[key] for key in ('token', 'base_version', 'version', 'lines', 'warnings')
                                if key in result}}
-        reads = [self._prepare_read(name, args) for name, args in calls]
+        configured = (self.service.store.current_routines()[1] or []) if len(calls) == 2 else None
+        reads = [self._prepare_read(name, args, configured) for name, args in calls]
         results = []
         for read, arguments in reads:
             remaining(deadline)
             results.append(read(**arguments))
         return {'state': 'read_result', 'result': results[0] if len(results) == 1 else results}
 
-    def _prepare_read(self, name, args):
+    def _prepare_read(self, name, args, configured):
         readers = {
             'open_workout': self.service.open, 'list_routines': self.service.list_routines,
             'get_routine': self.service.routine, 'get_progress': self.service.progress,
@@ -65,7 +66,8 @@ class ToolExecutor:
         if name != 'get_progress' or 'equipment' not in args:
             return readers[name], args
         brand = BRAND_IDS[args['equipment']]
-        configured = self.service.store.current_routines()[1] or []
+        if configured is None:
+            configured = self.service.store.current_routines()[1] or []
         slots = []
         for routine in configured:
             for exercise in _exercise_matches(routine['exercises'], args['exercise']):
