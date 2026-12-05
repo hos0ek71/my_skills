@@ -15,6 +15,7 @@ from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
 
+from backend.agent_contract import ADD_EQUIPMENT, COMPARE as COMPARISON_TOOL, RESTORE, ToolProfile
 from backend.agent_engine import AgentEngine
 from backend.agent_provider import CloudflareProvider, ProviderError
 from backend.agent_routes import create_isolated_agent_app
@@ -327,13 +328,13 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 self.store, 'current_routines', wraps=self.store.current_routines))
             yield calls, versions
 
-    def seed_comparison(self):
+    def seed_comparison(self, *, brands=('너틸러스', '라이프 피트니스'), actor='actor-a'):
         routines = self.changes()
         pull_b = next(row for row in routines if row['id'] == 'PULL B')
         high_row = next(row for row in pull_b['exercises'] if row['name'] == '하이로우')
-        for brand in ('너틸러스', '라이프 피트니스'):
+        for brand in brands:
             pull_b['exercises'].append({**high_row, 'name': f'{brand} 하이로우'})
-        with self.as_user():
+        with self.as_user(actor):
             self.service.apply_routines(self.service.propose_routines(routines)['token'])
 
     async def assert_blocked_reads(self, message, *calls):
@@ -565,6 +566,85 @@ class AgentDatabaseTests(unittest.IsolatedAsyncioTestCase):
             rejected = await client.post('/api/agent/confirm', headers=self.headers(),
                                          json={'proposal_token': token})
             self.assertEqual(rejected.status_code, 409)
+
+    async def test_retained_profile_never_reads_one_brand_or_proposes_reverse_swap(self):
+        self.seed_comparison()
+        await self.assert_blocked_reads(
+            COMPARE, ('get_progress', {'exercise': '하이로우', 'equipment': '너틸러스'}),
+        )
+        await self.assert_blocked_proposal(
+            'PULL B의 하이로우를 랫풀다운으로 바꿔 줘.',
+            {'action': 'replace_exercise', 'routine': 'PULL B', 'exercise': '랫풀다운', 'replacement': '하이로우'},
+        )
+
+    def candidate_provider(self, name, args, profile):
+        provider = Provider(response((name, json.dumps(args))))
+        provider.profile = profile
+        return provider
+
+    async def test_compare_progress_requires_two_grounded_brands(self):
+        self.seed_comparison()
+        self.seed_comparison(brands=('너틸러스',), actor='actor-b')
+        valid = {'exercise': '하이로우', 'equipment_a': '너틸러스', 'equipment_b': '라이프 피트니스'}
+        cases = (
+            (valid, 'actor-a', 'read_result', 2),
+            (valid, 'actor-b', 'needs_clarification', 0),
+            ({**valid, 'equipment_b': '너틸러스'}, 'actor-a', 'needs_clarification', 0),
+            ({**valid, 'exercise': '랫풀다운'}, 'actor-a', 'needs_clarification', 0),
+            ({key: value for key, value in valid.items() if key != 'equipment_b'},
+             'actor-a', 'needs_clarification', 0),
+        )
+        for args, actor, state, count in cases:
+            with self.subTest(args=args, actor=actor):
+                provider = self.candidate_provider(COMPARISON_TOOL, args, ToolProfile(comparison=True))
+                with self.watch_tools() as (services, versions):
+                    async with self.app(provider, messages=(COMPARE,)) as client:
+                        result = await client.post('/api/agent/chat', headers=self.headers(actor),
+                                                   json={'message': COMPARE})
+                self.assertEqual(result.json()['state'], state)
+                self.assertEqual(services['progress'].call_count, count)
+                self.assertEqual(self.agent_proposal_count(), 0)
+                if count:
+                    # Version snapshot, shared brand resolution, then each service reads its own configuration.
+                    self.assertEqual(versions.call_count, 4)
+                    self.assertEqual(len(result.json()['result']), 2)
+
+    async def test_equipment_and_restore_plans_preserve_approval(self):
+        message = 'PULL B에 너틸러스 하이로우를 추가해 줘.'
+        args = {'routine': 'PULL B', 'exercise': '하이로우', 'equipment': '너틸러스'}
+        restore = '직전 루틴 버전으로 복원하는 미리보기를 보여 줘.'
+        profile = ToolProfile(equipment='C', restore='C')
+        with self.as_user():
+            initial = self.store.current_routines()
+        for text, tool, fields, state in (
+            (restore, RESTORE, {}, 'needs_clarification'),
+            ('직전 루틴 버전으로 복원하지 말아 줘.', RESTORE, {}, 'needs_clarification'),
+            (message, ADD_EQUIPMENT, args, 'awaiting_approval'),
+            (restore, RESTORE, {}, 'awaiting_approval'),
+        ):
+            before_count = self.agent_proposal_count()
+            with self.as_user():
+                before = self.store.current_routines()
+            with self.subTest(text=text), self.watch_tools() as (services, _):
+                async with self.app(self.candidate_provider(tool, fields, profile), messages=(text,)) as client:
+                    preview = await client.post('/api/agent/chat', headers=self.headers(), json={'message': text})
+                    self.assertEqual(preview.json()['state'], state)
+                    with self.as_user():
+                        self.assertEqual(self.store.current_routines(), before)
+                    services['confirm_agent_proposal'].assert_not_called()
+                    if state == 'awaiting_approval':
+                        self.assertEqual(self.agent_proposal_count(), before_count + 1)
+                        result = await client.post('/api/agent/confirm', headers=self.headers(),
+                                                   json={'proposal_token': preview.json()['result']['token']})
+                        self.assertEqual(result.json()['state'], 'applied')
+                    else:
+                        self.assertEqual(self.agent_proposal_count(), before_count)
+                        services['propose_routines'].assert_not_called()
+        with self.as_user():
+            restored = self.store.current_routines()[1]
+        expected = initial[1] or to_public(default_internal())
+        self.assertEqual([[exercise['name'] for exercise in routine['exercises']] for routine in restored],
+                         [[exercise['name'] for exercise in routine['exercises']] for routine in expected])
 
 
 class AppRegistrationTests(unittest.TestCase):
