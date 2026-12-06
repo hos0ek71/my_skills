@@ -93,11 +93,45 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/workout-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           image='system-images;android-36;default;x86_64'
           sdkmanager --sdk_root="$ANDROID_HOME" 'emulator' "$image"
-          echo no | avdmanager create avd --force --name workout_ci --package "$image" --device pixel_6
+          echo no | avdmanager create avd --force --name workout_ci --path "$ANDROID_AVD_HOME/workout_ci.avd" --package "$image" --device pixel_6
+          python3 - <<'PYTHON'
+          import os
+          import shutil
+          from pathlib import Path
+
+          registry = Path(os.environ["ANDROID_AVD_HOME"])
+          image_dir = (registry / "workout_ci.avd").resolve(strict=True)
+          assert (image_dir / "config.ini").is_file(), image_dir
+          descriptor = registry / "workout_ci.ini"
+
+          # SDK and emulator releases use different XDG defaults for the AVD registry.
+          home = Path.home()
+          roots = [Path(os.environ["ANDROID_USER_HOME"]), home / ".android",
+                   Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")),
+                   Path(os.environ.get("XDG_DATA_HOME", home / ".local/share")) / "android"]
+          if os.environ.get("ANDROID_SDK_HOME"):
+              roots.append(Path(os.environ["ANDROID_SDK_HOME"]) / ".android")
+          for candidate in [descriptor, *(f for root in roots if root.is_dir()
+                                          for f in root.rglob(descriptor.name))]:
+              if not candidate.is_file():
+                  continue
+              values = dict(line.split("=", 1) for line in candidate.read_text().splitlines() if "=" in line)
+              if Path(values.get("path", "")).resolve() == image_dir:
+                  if candidate != descriptor:
+                      shutil.copyfile(candidate, descriptor)
+                  break
+          else:
+              raise SystemExit(f"Missing registry descriptor for {image_dir} in {roots}")
+          PYTHON
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx workout_ci
           "$ANDROID_HOME/emulator/emulator" -avd workout_ci -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -gpu software < /dev/null > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           device=emulator-5554

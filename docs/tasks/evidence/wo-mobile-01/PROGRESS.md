@@ -62,3 +62,33 @@ bandit -q -l -l -r workout-mobile/dev
 ```
 
 재실행에서 두 명령 모두 종료 0이었다. 기본 스크립트는 인덱스·작업 트리 Gitleaks와 개인정보 검사, 기존 Python Bandit, pip-audit 세 묶음, 라이선스 메타데이터, zizmor, MCP 인증·런처 계약과 ShellCheck를 통과했다. 별도 Bandit 검사에서는 개발 어댑터와 해당 테스트의 임시 경로 처리를 수정한 후 중간·높은 심각도 탐지가 0건이었다. 기본 모드의 검사 범위에 전체 Git 이력, 확장 Semgrep, Cisco YARA, TruffleHog는 포함되지 않는다. 최종 HEAD가 확정되면 그 커밋에서의 결과를 추가한다.
+
+## 구현 및 자체 검토 결과
+
+- `fca4b1165984ab1b723cc22f94bea5d617aaad06`에서 Android·iOS 호스트, Flutter UI와 개발 어댑터를 연결했다. `31c8ce9235a8520f67deffcb1c2958892a3ef86a`에서 진행 화면의 조회 실패·재시도 테스트를 확정했다. 사용법과 도구 버전은 [앱 README](../../../../workout-mobile/README.md)에 있다.
+- M1–M5는 서버 연결 실패 후 재시도, 합성 서버 확인, 작은 화면, 빠른 입력·기구 변경, 임시 기록 충돌, 저장 응답 유실과 동일 토큰 재시도를 검사했다. 자체 검토에서 비동기 작업을 반환하는 `setState` 콜백을 발견해 연결 재시도와 진행 화면 새로고침을 수정했다. 화면 밖 항목을 누르던 테스트는 스크롤·포커스 처리를 바로잡았다.
+- M6–M9는 루틴 편집·버전 복원, 진행 차트, 여섯 축 점검·수정 후보, 취소·승인, 채팅 도구 호출을 구현했다. 저장·분석은 기존 Python 서비스가 수행한다. 채팅의 자연어 해석은 기존 테스트 코퍼스의 고정 질문만 지원한다. 로그인, 영구 저장 정책, 외부 모델 및 배포는 후속 범위다.
+- M10용 실제 어댑터 통합 테스트는 Flutter에서 운동 기록을 확정하고 같은 Python 서버에서 이력을 재조회한다. 독립적인 기기 재현을 위해 전용 GitHub Actions가 Android 에뮬레이터와 iPhone 시뮬레이터에서 이 테스트를 실행한다. [Draft PR #25와 검사 상태](https://github.com/hos0ek71/my_skills/pull/25/checks)
+
+| 실행 | 결과 |
+|---|---|
+| Flutter 3.50.2 / Dart 3.14.2, `flutter precache --web --android`, `flutter pub get --enforce-lockfile` | 성공. 오프라인 잠금 파일 재사용 성공 |
+| `flutter analyze --no-pub`, `flutter test --no-pub --reporter expanded` | 정적 분석 문제 0건. 단위·위젯 24개 통과 |
+| 실제 웹 통합 테스트 | 저장소 밖 임시 Web 호스트에서 `flutter drive -d web-server`와 Chromium 156을 사용했다. 합성 서버 재시작 후 저장 전후 이력을 비교해 성공. `lib/`와 `integration_test/`가 `31c8ce9`와 동일한지 확인 |
+| 작은 화면 및 조작 | 320×568에서 루틴 6개와 가로 넘침 없음. 375×812에서 반복수 연속 수정→미리보기→승인 후 실제 서버에 저장된 13/12/11회와 운동일이 일치했다. Web 테스트 호스트에는 로컬 한글 글꼴을 사용했다. |
+| `flutter build apk --debug --no-pub` | 디버그 APK 생성, API 36, `dev.workout.mobile.MainActivity` 실행 진입점과 디버그 서명 무결성 확인 |
+| `git diff --check e234ddc..HEAD` | 통과 |
+
+## Python 기준 계약과 제출
+
+명세 전용 커밋은 `d531ad14528c6bccb6cdc72f4b6cb87d6888db0b`다. 이 커밋의 직계 자식 `613ef957d4542e0d0428c634abc01677b375021a`에는 Python 응답의 실제 JSON 형식과 저장 경계를 확인하는 테스트 한 개만 추가했다. 이 기준 커밋에서 합성 PostgreSQL로 신규 테스트와 기존 계약 13개를 실행해 14개 모두 통과했다. 공개된 구현 이력을 보존한 채 두 변경을 작업 브랜치에서 합쳤다. 합친 검증 대상은 `eebd8949bd9fad47daaeb0b324933a9f9b762f4d`다.
+
+기존 Development Harness는 PR 소유자 계약 핀을 확인하는 단계에서 `NEEDS_VERIFICATION`을 반환했다. 저장소 소유자가 명세와 테스트 커밋을 검토한 후 [PR #25](https://github.com/hos0ek71/my_skills/pull/25)에 다음 한 줄을 댓글로 등록하고 해당 검사를 다시 실행할 수 있다.
+
+```text
+dh-spec-v1 wo-mobile-01 d531ad14528c6bccb6cdc72f4b6cb87d6888db0b 613ef957d4542e0d0428c634abc01677b375021a
+```
+
+독립 리뷰와 병합 결정은 열려 있다. 후속 작업에서는 이 문서의 검증 SHA와 PR의 HEAD를 대조하고 기기별 검사와 기존 하네스의 결과를 각각 확인한다.
+
+첫 GitHub 모바일 실행에서는 iOS 시뮬레이터 빌드와 Android APK 빌드가 모두 성공했다. Android 에뮬레이터 시작 시 SDK와 에뮬레이터가 서로 다른 AVD 등록 경로를 읽는 오류를 확인했다. CI가 같은 전용 디렉터리를 명시하고 생성된 기기를 확인한 후 부팅하도록 수정했다. 에뮬레이터·시뮬레이터 실행 결과는 PR의 최신 모바일 검사에서 확인한다. 로컬 모바일 홈의 버튼 모서리와 테두리는 기존 웹 디자인에 맞췄고, 이 변경 후에도 정적 분석과 Flutter 테스트 24개가 통과했다.

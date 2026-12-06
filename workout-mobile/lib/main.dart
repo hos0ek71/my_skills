@@ -49,9 +49,22 @@ ThemeData _theme(Brightness brightness) {
             ? const Color(0xff24272a)
             : const Color(0xfff6f7f8),
       );
+  final buttonShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(9),
+  );
   return ThemeData(
     colorScheme: scheme,
     scaffoldBackgroundColor: background,
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(shape: buttonShape),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: scheme.onSurface,
+        side: BorderSide(color: line),
+        shape: buttonShape,
+      ),
+    ),
     cardTheme: CardThemeData(
       color: background,
       elevation: 0,
