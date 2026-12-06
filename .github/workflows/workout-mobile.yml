@@ -1,0 +1,170 @@
+name: Workout mobile
+
+on:
+  pull_request:
+    paths:
+      - 'workout-mobile/**'
+      - 'workout-mcp/**'
+      - 'docs/tasks/evidence/wo-agent-01/*.json'
+      - '.github/workflows/workout-mobile.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'workout-mobile/**'
+      - 'workout-mcp/**'
+      - 'docs/tasks/evidence/wo-agent-01/*.json'
+      - '.github/workflows/workout-mobile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mobile:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: Android APK, widget tests and live emulator
+            runner: ubuntu-24.04
+          - target: iOS simulator and live fixture
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - name: Read tested revision without traversing the legacy gitlink
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init --bare "$RUNNER_TEMP/source.git"
+          git -C "$RUNNER_TEMP/source.git" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --depth=1 --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          test "$(git -C "$RUNNER_TEMP/source.git" rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/source.git" archive "$GITHUB_SHA" workout-mobile workout-mcp docs/tasks/evidence/wo-agent-01 | tar -xf -
+
+      - name: Install pinned official Flutter stable
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.50.2 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = '7ba05ddf9b7af365a5d690bd7c42718d74a17a75'
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+
+      - name: Resolve Flutter dependencies
+        working-directory: workout-mobile
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze and run Flutter unit and widget tests
+        if: runner.os == 'Linux'
+        working-directory: workout-mobile
+        run: |
+          set -euo pipefail
+          flutter analyze --no-pub
+          flutter test --no-pub --reporter expanded
+
+      - name: Build Android debug APK
+        if: runner.os == 'Linux'
+        working-directory: workout-mobile
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          flutter config --jdk-dir "$JAVA_HOME"
+          flutter build apk --debug --no-pub
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+
+      - name: Build iOS debug app for simulator
+        if: runner.os == 'macOS'
+        working-directory: workout-mobile
+        run: |
+          set -euo pipefail
+          flutter build ios --debug --simulator --no-codesign --no-pub
+          test -x build/ios/iphonesimulator/Runner.app/Runner
+
+      - name: Boot Android emulator with hardware acceleration
+        if: runner.os == 'Linux'
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          image='system-images;android-36;default;x86_64'
+          sdkmanager --sdk_root="$ANDROID_HOME" 'emulator' "$image"
+          echo no | avdmanager create avd --force --name workout_ci --package "$image" --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd workout_ci -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -gpu software < /dev/null > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          device=emulator-5554
+          for attempt in {1..120}; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            if [[ "$(adb -s "$device" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              break
+            fi
+            sleep 3
+          done
+          test "$(adb -s "$device" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb -s "$device" shell input keyevent 82
+          adb -s "$device" reverse tcp:8765 tcp:8765
+          echo "WORKOUT_TEST_DEVICE=$device" >> "$GITHUB_ENV"
+
+      - name: Boot available iPhone simulator
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | sort_by(.state != "Booted") | first.udid // error("No available iPhone simulator")')
+          xcrun simctl bootstatus "$device" -b
+          echo "WORKOUT_TEST_DEVICE=$device" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Prepare disposable fixture runtime
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            if ! brew list --versions postgresql@17 >/dev/null; then
+              brew install postgresql@17
+            fi
+            echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
+          elif ! command -v pg_config >/dev/null || [[ ! -x "$(pg_config --bindir)/initdb" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql libpq-dev
+          fi
+          python -m venv "$RUNNER_TEMP/workout-venv"
+          "$RUNNER_TEMP/workout-venv/bin/python" -m pip install --require-hashes -r workout-mcp/requirements.txt -r workout-mcp/requirements-test.txt
+
+      - name: Test adapter and run Flutter integration test on device
+        working-directory: workout-mobile
+        run: |
+          set -euo pipefail
+          python_bin="$RUNNER_TEMP/workout-venv/bin/python"
+          "$python_bin" -m pytest -q dev/tests
+          "$python_bin" -m dev.server --review --chat > "$RUNNER_TEMP/workout-adapter.log" 2>&1 &
+          adapter_pid=$!
+          trap 'kill "$adapter_pid" 2>/dev/null || true; wait "$adapter_pid" || true' EXIT
+          for attempt in {1..60}; do
+            if curl -fsS http://127.0.0.1:8765/dev/status -o "$RUNNER_TEMP/status.json" 2>/dev/null; then
+              break
+            fi
+            if ! kill -0 "$adapter_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/workout-adapter.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          jq -e '.synthetic == true and .review == true and .chat == "synthetic"' "$RUNNER_TEMP/status.json"
+          flutter test --no-pub --reporter expanded -d "$WORKOUT_TEST_DEVICE" --dart-define=WORKOUT_DEV_URL=http://127.0.0.1:8765 integration_test/workout_flow_test.dart
+
+      - name: Stop Android emulator
+        if: always() && runner.os == 'Linux' && env.WORKOUT_TEST_DEVICE != ''
+        run: adb -s "$WORKOUT_TEST_DEVICE" emu kill

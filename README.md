@@ -9,6 +9,7 @@
 | 채용공고 검색 | 저장한 채용공고 HTML을 분석하고, Notion 지원 이력을 반영해 지원순위와 평가근거를 CSV로 생성합니다. | [`job-serch` README](job-serch/README.md) |
 | 지원서 작성 스킬 | 공고와 경험 근거를 바탕으로 회사별 자기소개서를 쓰고 이력서 등 지원서류를 검토합니다. | [`resume-forme` README](resume-forme/README.md) |
 | 운동 기록 앱 | ChatGPT와 웹에서 운동 루틴을 선택하고, 지난 기록을 바탕으로 오늘의 목표를 제안받아 운동을 기록합니다. | [`workout-mcp` README](workout-mcp/README.md) |
+| 운동 기록 모바일 앱 | Flutter에서 합성 운동 기록, 기구별 분석, 루틴 편집·점검을 실행합니다. | [`workout-mobile` README](workout-mobile/README.md) |
 
 ## ChatGPT 플러그인
 
