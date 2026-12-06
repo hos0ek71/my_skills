@@ -292,3 +292,36 @@ def test_known_rest_day_and_distinct_performed_records(store):
     assert review.analyze(ROUTINE, {**PROFILE, 'weekly_plan': [ROUTINE, 'REST']})['base_version'] == 0
     with pytest.raises(ReviewError):
         review.analyze('REST', PROFILE)
+
+
+def test_concurrent_identical_preview_and_expired_token_recovery(review, store):
+    report = review.analyze(ROUTINE, PROFILE)
+    aid, choices = report['analysis_id'], [candidate_ids(report)['sets']]
+    start = Barrier(2)
+    def send():
+        start.wait(timeout=5)
+        return review.preview(aid, choices, 0)
+    with ThreadPoolExecutor(2) as pool:
+        calls = [pool.submit(copy_context().run, send) for _ in range(2)]
+        first, second = [f.result(timeout=10) for f in calls]
+    assert first == second
+    with store.connect() as conn:
+        rows = conn.execute("UPDATE workout_private_routine_proposals SET created_at=now()-interval '16 minutes' "
+                            "WHERE owner=%s RETURNING token", (owner_key(),)).fetchall()
+    assert rows == [(first['result']['token'],)]
+    with pytest.raises(ReviewError):
+        review.preview(aid, choices, 0)
+    assert store.current_routines()[0] == 0
+
+
+def test_preview_retry_rejects_changed_routine_version(review, store):
+    report = review.analyze(ROUTINE, PROFILE)
+    aid, choices = report['analysis_id'], [candidate_ids(report)['sets']]
+    review.preview(aid, choices, 0)
+    svc = NeonWorkoutService(store)
+    public = svc.list_routines()['routines']
+    public[0]['label'] += ' synthetic'
+    svc.apply_routines(svc.propose_routines(public)['token'])
+    with pytest.raises(ReviewError):
+        review.preview(aid, choices, 0)
+    assert store.current_routines()[0] == 1

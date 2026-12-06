@@ -266,3 +266,75 @@ def test_report_identifies_historical_targets_missing_only_for_compared_exercise
     for row in source['records']:
         row['routine_version'] = source['base_version']
     assert not any('당시 목표' in line for line in analyze(source, PROFILE)['uncertain'])
+
+
+def test_planned_sessions_are_not_observed_dates():
+    monday = TODAY - timedelta(days=TODAY.weekday() + 28)
+    rows = [record(monday + timedelta(weeks=i), equipment_id=machine)
+            for i in range(4) for machine in ('first', 'second')]
+    rows.append(record(monday, '체스트프레스', reps=(8, 9)))
+    source = snapshot(rows)
+    source['routines'][1]['exercises'].append(exercise('체스트프레스'))
+    profile = dict(PROFILE, weekly_plan=['PUSH', 'PULL'])
+    report = analyze(source, profile)
+    frequency = by_axis(report)['frequency']
+    assert frequency['metrics']['recent']['days_by_muscle']['chest'] == 4
+    assert by_axis(report)['volume']['metrics']['planned_weekly']['direct_sets']['chest'] == 6
+    assert '주 2일' not in str(report['advice'])
+    assert frequency['metrics']['planned_sessions_by_muscle']['chest'] == 2
+    assert '세션' in str(frequency['evidence'])
+    unplanned = by_axis(analyze(source, dict(profile, weekly_plan=[])))['frequency']['metrics']
+    assert unplanned['recent']['days_by_muscle']['chest'] == 4
+    assert unplanned['planned_sessions_by_muscle'] is None
+
+
+def test_coverage_includes_every_configured_exercise_and_machine():
+    source = snapshot([record(TODAY - timedelta(days=d), reps=(12, 12, 12)) for d in (22,18,14,10,6,2)])
+    source['routines'][0]['exercises'].append(exercise('체스트프레스'))
+    profile = dict(PROFILE, priority='balanced')
+    report = analyze(source, profile)
+    progression = by_axis(report)['progression']
+    assert '3개 중 1개' in progression['summary']
+    assert all(any(name in line and '기록 없음' in line for line in report['uncertain'])
+               for name in ('OHP', '체스트프레스'))
+    assert [c['exercise'] for c in report['candidates']] == ['벤치프레스']
+    empty = analyze(dict(source, records=[]), profile)
+    assert '3개 중 0개' in by_axis(empty)['progression']['summary']
+    assert not empty['keep'] and not empty['candidates']
+
+    bench = source['routines'][0]['exercises'][1]
+    bench.update(slot_id='bench', equipment_options=[{'id':'a','label':'기구 A'}, {'id':'b','label':'기구 B'}])
+    for row in source['records']:
+        row.update(slot_id='bench', equipment_id='a')
+    partial = analyze(source, profile)
+    assert '4개 중 1개' in by_axis(partial)['progression']['summary']
+    assert any('기구 B' in line and '기록 없음' in line for line in partial['uncertain'])
+    assert not partial['candidates'] and not partial['keep']
+
+
+def test_priority_scope_incomplete_and_unknown_weekly_plan():
+    profile = dict(PROFILE, priority='back', weekly_plan=['PUSH'])
+    source = snapshot()
+    def evidence(plan):
+        return ' '.join(e['text'] for e in by_axis(analyze(source, plan))['composition']['evidence'])
+    assert '등' in evidence(profile) and '없습니다' in evidence(profile)
+    source['routines'][0]['exercises'].append(exercise('합성 미분류'))
+    assert '확정할 수 없' in evidence(profile)
+    assert '주간 구성' in evidence(dict(profile, weekly_plan=[]))
+    assert '확정할 수 없' in evidence(dict(profile, weekly_plan=[]))
+
+
+def test_progress_window_boundary_is_relative_to_last_session():
+    # 43, 42, and 41 days before the latest entry, then regular intervening sessions.
+    ages = [63, 62, 61, 48, 40, 30, 20]
+    source = snapshot([record(TODAY - timedelta(days=age)) for age in ages])
+    series = by_axis(analyze(source, PROFILE))['progression']['metrics']['series']
+    assert series[0]['comparable_samples'] == 6
+
+
+def test_missing_or_incomparable_neighbor_does_not_suppress_supported_target():
+    rows = [record(TODAY - timedelta(days=d), reps=(12,12,12)) for d in (16,12,8,4,1)]
+    rows.append(record(TODAY, 'OHP', reps=(9,), weight=None))
+    report = analyze(snapshot(rows), dict(PROFILE, priority='balanced'))
+    assert [c['exercise'] for c in report['candidates']] == ['벤치프레스']
+    assert any('OHP' in line and '비교 불가' in line for line in report['uncertain'])

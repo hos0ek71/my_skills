@@ -175,3 +175,15 @@ def test_personal_review_six_axes_apply_without_model(hosted, browser_page):
             pull = next(r for r in service.list_routines()['routines'] if r['id'] == 'PULL B')
             assert pull['exercises'][0]['name'] == '시티드 컬 (머신)'
         assert not server.provider.sent
+
+
+def test_mobile_review_explains_missing_exercise_data(hosted, browser_page):
+    with hosted(enabled=False, review_enabled=True) as server:
+        page = browser_page(server, 393)
+        open_pull_b(page)
+        page.get_by_role('button', name='이 루틴 점검하기').click()
+        panel = page.get_by_role('region', name='PULL B 루틴 점검')
+        panel.get_by_label('운동 목표', exact=True).select_option('strength')
+        panel.get_by_role('button', name='분석하기').click()
+        expect(panel.locator('#reviewFindings > ul li').filter(
+            has_text=re.compile('시티드 컬.*기록 없음')).first).to_be_visible(timeout=3000)
