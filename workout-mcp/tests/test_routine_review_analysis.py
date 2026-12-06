@@ -338,3 +338,31 @@ def test_missing_or_incomparable_neighbor_does_not_suppress_supported_target():
     report = analyze(snapshot(rows), dict(PROFILE, priority='balanced'))
     assert [c['exercise'] for c in report['candidates']] == ['벤치프레스']
     assert any('OHP' in line and '비교 불가' in line for line in report['uncertain'])
+
+
+def test_overlap_advice_follows_the_planned_routine():
+    source = snapshot()
+    source['routines'][0]['exercises'].append(exercise('체스트프레스'))
+    source['routines'][1]['exercises'].append(exercise('랫풀다운'))
+    report = analyze(source, dict(PROFILE, weekly_plan=['PULL']))
+    assert not any('가슴 밀기' in line for line in report['advice'])
+    assert any('PULL' in line and '수직 당기기' in line for line in report['advice'])
+
+
+def test_known_single_sample_and_unknown_weight_scale_have_distinct_reasons():
+    known = record(TODAY)
+    unknown = record(TODAY, 'OHP')
+    unknown['record']['unit'] = ''
+    report = analyze(snapshot([known, unknown]), PROFILE)
+    coverage = by_axis(report)['progression']['metrics']['coverage']
+    statuses = {entry['exercise']: entry['status'] for entry in coverage}
+    assert statuses == {'벤치프레스': 'insufficient', 'OHP': 'not_comparable'}
+    assert any('OHP' in line and '단위' in line for line in report['uncertain'])
+
+
+def test_record_from_other_routine_version_is_distinct_from_no_record():
+    source = snapshot([record(TODAY, routine_version=1)])
+    report = analyze(source, PROFILE)
+    coverage = by_axis(report)['progression']['metrics']['coverage']
+    statuses = {entry['exercise']: entry['status'] for entry in coverage}
+    assert statuses == {'벤치프레스': 'not_comparable', 'OHP': 'none'}
