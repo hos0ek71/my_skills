@@ -14,13 +14,19 @@ from test_gate import snapshots, verify
 def main():
     repo, head, plan_file = sys.argv[1:]
     pins = json.loads(Path(plan_file).read_bytes())
-    profiles = (
-        ()
-        if pins.get("legacy")
-        else validate(
-            repo=repo, **{k: pins[k] for k in ("task", "base", "spec", "head")}
-        ).manifest["regression_suites"]
-    )
+    if pins.get("legacy") is True:
+        print(
+            json.dumps(
+                dict(
+                    status="NOT_APPLICABLE",
+                    reason="PR predates the development harness",
+                )
+            )
+        )
+        return 0
+    profiles = validate(
+        repo=repo, **{k: pins[k] for k in ("task", "base", "spec", "head")}
+    ).manifest["regression_suites"]
     if "harness_self" not in profiles:
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "source"
@@ -37,16 +43,6 @@ def main():
                     json.dumps(dict(status="FAIL", reason="harness self-tests failed"))
                 )
                 return 1
-    if pins.get("legacy"):
-        print(
-            json.dumps(
-                dict(
-                    status="BASELINE_PASS",
-                    reason="existing PR; harness self-tests only",
-                )
-            )
-        )
-        return 0
     result = verify("verify-green", repo=repo, **pins)
     print(render(result))
     return 0 if result["status"] == "GREEN" else 1

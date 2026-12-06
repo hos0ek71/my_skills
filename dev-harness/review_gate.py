@@ -1,12 +1,14 @@
 """Read-only PR, Actions and submitted-review evidence. Never merge a pull request."""
 
 import hashlib
+import io
 import json
 import re
 import subprocess
+import zipfile
 
-from spec_validator import Missing, ancestor, decode, require, valid_sha, validate
-from test_gate import diff_paths, safe_node, verify as verify_tests
+from spec_validator import Missing, ancestor, decode, git, require, valid_sha, validate
+from test_gate import diff_paths, required_workflows, safe_node, verify as verify_tests
 
 REPOSITORY = "hos0ek71/my_skills"
 REVIEW_MARK = "dh-review-v1"
@@ -31,20 +33,26 @@ def flat_pages(suffix, field=None):
     ]
 
 
+def latest_run(path, runs, accepted):
+    candidates = (
+        r
+        for r in runs
+        if r["path"] == ".github/workflows/" + path
+        and r["head_sha"] in accepted
+        and r["event"] == "pull_request"
+        and r["repo_ok"]
+        and r["pr_ok"]
+    )
+    return max(
+        candidates, key=lambda r: (r["id"], r.get("run_attempt", 1)), default=None
+    )
+
+
 def check_runs(required, runs, accepted):
     for path, jobs in required.items():
-        candidates = [
-            r
-            for r in runs
-            if r["path"] == ".github/workflows/" + path
-            and r["head_sha"] in accepted
-            and r["event"] == "pull_request"
-            and r["repo_ok"]
-            and r["pr_ok"]
-        ]
-        if not candidates:
+        run = latest_run(path, runs, accepted)
+        if not run:
             return False
-        run = max(candidates, key=lambda r: (r["id"], r.get("run_attempt", 1)))
         if run["status"] != "completed" or run["conclusion"] != "success":
             return False
         for name in jobs:
@@ -56,6 +64,97 @@ def check_runs(required, runs, accepted):
             ):
                 return False
     return True
+
+
+def run_evidence(record):
+    # Collection order, local UUIDs and runtimes may differ across replay hosts.
+    # Compare every observed node and outcome for every process, including RED.
+    fields = ("sha", "profile", "collection", "exit_code", "status", "outcomes")
+    evidence = []
+    ids = set()
+    for run in record["runs"]:
+        require(
+            isinstance(run["id"], str) and run["id"] and run["id"] not in ids,
+            "missing or repeated execution ID",
+        )
+        ids.add(run["id"])
+        row = {key: run[key] for key in fields}
+        row["collected"] = sorted(run["collected"])
+        evidence.append(json.dumps(row, sort_keys=True))
+    require(evidence, "missing process evidence")
+    return sorted(evidence)
+
+
+def verified_artifact(run, pins, replay):
+    if not run or replay.get("status") != "GREEN":
+        return None
+    try:
+        run_id, attempt = run["id"], run["run_attempt"]
+        name = f"dh-validation-{run_id}-{attempt}"
+        artifacts = flat_pages(
+            f"actions/runs/{run_id}/artifacts?per_page=100", "artifacts"
+        )
+        matches = [a for a in artifacts if a["name"] == name]
+        require(len(matches) == 1, "current artifact unavailable")
+        artifact = matches[0]
+        source = artifact["workflow_run"]
+        require(
+            source["id"] == run_id
+            and source["head_sha"] == run["head_sha"]
+            and artifact["expired"] is False,
+            "artifact source mismatch",
+        )
+        require(
+            type(artifact["id"]) is int
+            and 0 < artifact["size_in_bytes"] <= 8 * 1024 * 1024,
+            "invalid artifact metadata",
+        )
+        response = subprocess.run(
+            ["gh", "api", f"repos/{REPOSITORY}/actions/artifacts/{artifact['id']}/zip"],
+            capture_output=True,
+            timeout=60,
+        )
+        raw = response.stdout
+        require(
+            response.returncode == 0
+            and len(raw) == artifact["size_in_bytes"]
+            and "sha256:" + hashlib.sha256(raw).hexdigest() == artifact["digest"],
+            "artifact download mismatch",
+        )
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            require(
+                archive.namelist() == ["dh-result.json"]
+                and archive.infolist()[0].file_size <= 32 * 1024 * 1024,
+                "unexpected artifact contents",
+            )
+            record = decode(archive.read("dh-result.json"))
+        expected = dict(
+            pins, ci_run_id=run_id, ci_run_attempt=attempt, status="GREEN", missing=[]
+        )
+        require(
+            all(record[key] == value for key, value in expected.items()),
+            "different CI contract",
+        )
+        require(
+            replay["cases"]
+            and record["cases"] == replay["cases"]
+            and run_evidence(record) == run_evidence(replay),
+            "incomplete CI evidence",
+        )
+        return dict(
+            id=artifact["id"], run_id=run_id, attempt=attempt, digest=artifact["digest"]
+        )
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        RuntimeError,
+        OSError,
+        Missing,
+        subprocess.TimeoutExpired,
+        zipfile.BadZipFile,
+    ):
+        return None
 
 
 def digest(value):
@@ -229,60 +328,21 @@ def github_reviews(pr, head, implementers):
     return reviews
 
 
-def required_workflows(paths):
-    workflows = {
-        "security.yml": ["Security checks", "Workout with isolated PostgreSQL"],
-        "dev-gate.yml": ["Development harness"],
-    }
-    if any(
-        p.startswith(("job-serch/", "plugins/chatgpt-job-search/"))
-        or p in {".gitignore", ".github/workflows/job-search-mcp-test.yml"}
-        for p in paths
-    ):
-        workflows["job-search-mcp-test.yml"] = ["test"]
-    if any(
-        p.startswith("job-serch/") or p == ".github/workflows/job-serch-harness.yml"
-        for p in paths
-    ):
-        workflows["job-serch-harness.yml"] = ["contract-tests"]
-    if any(
-        p.startswith(
-            (
-                "plugins/chatgpt-job-motivation",
-                "plugins/chatgpt-job-pipeline/",
-                "plugins/tests/",
-            )
-        )
-        or p
-        in {
-            ".github/workflows/job-motivation.yml",
-            "plugins/.agents/plugins/marketplace.json",
-            "plugins/package_job_motivation.py",
-            "plugins/requirements.txt",
-            "resume-forme/job_pipeline/references/motivation-guide.md",
-        }
-        for p in paths
-    ):
-        workflows["job-motivation.yml"] = ["Web workflow, legacy regression and ZIP"]
-    return workflows
-
-
 def verify(pr, repo, task, base, spec, head, tests):
     contract = validate(repo, task, base, spec, head)
     pull = api(f"pulls/{pr}")
-    if (pull["head"]["sha"], pull["base"]["sha"], pull["state"]) != (
-        head,
-        base,
-        "open",
-    ):
+    integration_base = pull["base"]["sha"]
+    if pull["head"]["sha"] != head or pull["state"] != "open":
         raise Missing("current PR revisions differ")
+    ancestor(repo, base, integration_base)
     accepted = {head}
     merge = pull.get("merge_commit_sha")
     if valid_sha(merge):
         parents = [p["sha"] for p in api("git/commits/" + merge)["parents"]]
-        if parents == [base, head]:
+        if parents == [integration_base, head]:
             accepted.add(merge)
-    paths = diff_paths(repo, base, head)
+    fork = git(repo, "merge-base", integration_base, head).decode().strip()
+    paths = diff_paths(repo, fork, head)
     workflows = required_workflows(paths)
     runs = []
     for sha in accepted:
@@ -294,7 +354,7 @@ def verify(pr, repo, task, base, spec, head, tests):
                 continue
             same = any(
                 p["number"] == pr
-                and p["base"]["sha"] == base
+                and p["base"]["sha"] == integration_base
                 and p["head"]["sha"] == head
                 for p in run["pull_requests"]
             )
@@ -373,6 +433,20 @@ def verify(pr, repo, task, base, spec, head, tests):
             eligible.append(item)
         event["resolved"] = eligible
     current = verify_tests("verify-green", repo, task, base, spec, head, tests)
+    artifact = verified_artifact(
+        latest_run("dev-gate.yml", runs, accepted),
+        dict(
+            task=task,
+            task_id=contract.manifest["task_id"],
+            pr=pr,
+            base=base,
+            spec=spec,
+            tests=tests,
+            head=head,
+            integration_base=integration_base,
+        ),
+        current,
+    )
     passing = (
         {
             node
@@ -381,7 +455,7 @@ def verify(pr, repo, task, base, spec, head, tests):
             for node, s in run["outcomes"].items()
             if s == "PASS"
         }
-        if current.get("status") == "GREEN"
+        if artifact
         else set()
     )
     result = decide(
@@ -390,7 +464,7 @@ def verify(pr, repo, task, base, spec, head, tests):
         base,
         spec,
         pull["user"]["login"],
-        checks and trusted and known_contexts and current.get("status") == "GREEN",
+        checks and trusted and known_contexts and bool(artifact),
         events,
         fixes,
         passing,
@@ -398,7 +472,9 @@ def verify(pr, repo, task, base, spec, head, tests):
     result.update(
         task_id=contract.manifest["task_id"],
         tests=tests,
-        checks_ok=checks and known_contexts,
+        checks_ok=checks and known_contexts and bool(artifact),
+        ci_artifact=artifact,
+        integration_base=integration_base,
         execution_status=current["status"],
         bootstrap_or_changed_workflow=not trusted,
         branch_protected=branch["protected"],
@@ -427,6 +503,6 @@ def verify(pr, repo, task, base, spec, head, tests):
         else "NEEDS_VERIFICATION"
     )
     fresh = api(f"pulls/{pr}")
-    if (fresh["head"]["sha"], fresh["base"]["sha"]) != (head, base):
+    if (fresh["head"]["sha"], fresh["base"]["sha"]) != (head, integration_base):
         result["status"] = "NEEDS_VERIFICATION"
     return result

@@ -13,6 +13,7 @@ class Observer:
         self.nodes = []
         self.phases = {}
         self.invalid = False
+        self.matched = {}
 
     def pytest_collection_finish(self, session):
         self.nodes = [t.nodeid for t in session.items]
@@ -38,6 +39,7 @@ class Observer:
             if isinstance(exc, AssertionError):
                 message = str(exc).splitlines()
                 if message and message[0] in self.markers.get(item.nodeid, []):
+                    self.matched[item.nodeid] = message[0]
                     status = "expected_assertion"
         if call.when in self.phases.setdefault(item.nodeid, {}):
             self.invalid = True
@@ -51,7 +53,12 @@ if __name__ == "__main__":
     rc = pytest.main(config["argv"], plugins=[observer])
     Path(config["out"]).write_text(
         json.dumps(
-            dict(nodes=observer.nodes, phases=observer.phases, invalid=observer.invalid)
+            dict(
+                nodes=observer.nodes,
+                phases=observer.phases,
+                invalid=observer.invalid,
+                matched=observer.matched,
+            )
         )
     )
     sys.exit(rc)

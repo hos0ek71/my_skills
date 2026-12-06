@@ -4,6 +4,7 @@ import json
 
 FIELDS = (
     "status",
+    "task",
     "task_id",
     "pr",
     "base",
@@ -19,6 +20,8 @@ FIELDS = (
     "missing",
     "documents",
     "security",
+    "ci_artifact",
+    "integration_base",
     "checks_ok",
     "execution_status",
     "findings",
@@ -53,6 +56,8 @@ def render(result, fmt="json"):
         "missing",
         "documents",
         "security",
+        "ci_artifact",
+        "integration_base",
         "checks_ok",
         "execution_status",
         "findings",

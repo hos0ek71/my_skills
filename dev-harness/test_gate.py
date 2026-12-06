@@ -300,6 +300,11 @@ def observe(repo, sha, profile, directory, markers, *, selectors=None, collect=F
             outcomes={safe_node(k): v for k, v in results.items()}
             if not collect
             else {},
+            matched_assertions={
+                safe_node(n): marker
+                for n, marker in events.get("matched", {}).items()
+                if marker in markers.get(n, ())
+            },
             junit_cases=xml_count,
         )
         return record, results
@@ -313,22 +318,58 @@ def diff_paths(repo, older, newer):
     )
 
 
+def required_workflows(paths):
+    workflows = {
+        "security.yml": ["Security checks", "Workout with isolated PostgreSQL"],
+        "dev-gate.yml": ["Development harness"],
+    }
+    if any(
+        p.startswith(("job-serch/", "plugins/chatgpt-job-search/"))
+        or p in {".gitignore", ".github/workflows/job-search-mcp-test.yml"}
+        for p in paths
+    ):
+        workflows["job-search-mcp-test.yml"] = ["test"]
+    if any(
+        p.startswith("job-serch/") or p == ".github/workflows/job-serch-harness.yml"
+        for p in paths
+    ):
+        workflows["job-serch-harness.yml"] = ["contract-tests"]
+    if any(
+        p.startswith(
+            (
+                "plugins/chatgpt-job-motivation",
+                "plugins/chatgpt-job-pipeline/",
+                "plugins/tests/",
+            )
+        )
+        or p
+        in {
+            ".github/workflows/job-motivation.yml",
+            "plugins/.agents/plugins/marketplace.json",
+            "plugins/package_job_motivation.py",
+            "plugins/requirements.txt",
+            "resume-forme/job_pipeline/references/motivation-guide.md",
+        }
+        for p in paths
+    ):
+        workflows["job-motivation.yml"] = ["Web workflow, legacy regression and ZIP"]
+    return workflows
+
+
 def affected_profiles(paths):
+    # The two unconditional workflows run on every PR. Only their changed
+    # components become task profiles; selective workflows imply all their suites.
+    suites = {
+        "job-search-mcp-test.yml": {"job_search_mcp", "job_search_harness", "launcher"},
+        "job-serch-harness.yml": {"job_search_harness"},
+        "job-motivation.yml": {"job_motivation", "job_pipeline"},
+    }
+    affected = set()
+    for workflow in required_workflows(paths):
+        affected.update(suites.get(workflow, ()))
     prefixes = {
         "workout": ("workout-mcp/",),
-        "job_search_mcp": ("job-serch/mcp_server/", "plugins/chatgpt-job-search/"),
-        "job_search_harness": (
-            "job-serch/harness/",
-            "job-serch/rank-companies/",
-            "job-serch/new-job-list-csv/",
-        ),
-        "job_motivation": (
-            "plugins/chatgpt-job-motivation",
-            "plugins/tests/",
-            "plugins/package_job_motivation",
-        ),
-        "job_pipeline": ("plugins/chatgpt-job-pipeline/", "resume-forme/job_pipeline/"),
-        "launcher": ("job-serch/start.sh", "job-serch/launcher_tests/"),
+        "job_pipeline": ("resume-forme/job_pipeline/",),
         "security": (
             "security/",
             "scripts/security-check.sh",
@@ -336,11 +377,36 @@ def affected_profiles(paths):
         ),
         "harness_self": ("dev-harness/", ".github/workflows/dev-gate.yml"),
     }
-    return {
+    affected.update(
         profile
         for profile, roots in prefixes.items()
         if any(p.startswith(roots) for p in paths)
-    }
+    )
+    if ".github/workflows/security.yml" in paths:
+        affected.update({"workout", "job_search_mcp"})
+    return affected
+
+
+def replacement_targets(groups):
+    edges = {}
+    for group in groups:
+        for old, item in group.items():
+            target = item["node"]
+            require(
+                edges.setdefault(old, target) == target,
+                "conflicting approved replacements",
+            )
+    terminals = {}
+    for old in edges:
+        path = set()
+        node = old
+        while node in edges and node not in terminals:
+            require(node not in path, "cyclic approved replacements")
+            path.add(node)
+            node = edges[node]
+        terminal = terminals.get(node, node)
+        terminals.update(dict.fromkeys(path, terminal))
+    return terminals
 
 
 def verify(command, repo, task, base, spec, head, tests):
@@ -437,6 +503,7 @@ def verify(command, repo, task, base, spec, head, tests):
             )
             markers.setdefault(r["node"], []).append(r["assertion"])
         red_results = {}
+        matched = {}
         invalid_red = False
         for profile in profiles:
             for directory in ROOTS[profile]:
@@ -463,17 +530,29 @@ def verify(command, repo, task, base, spec, head, tests):
                 ):
                     invalid_red = True
                 red_results.update(results)
+                matched.update(run["matched_assertions"])
+        expectations = {
+            c["id"]: c["red_expectation"] for c in contract.manifest["test_cases"]
+        }
         for tc, group in rows.items():
-            state["cases"][tc] = [
-                dict(
-                    node=r["node"],
-                    red={"PASS": "BASELINE_PASS", "RED": "RED"}.get(
-                        red_results.get(r["node"]), "INVALID_RED"
-                    ),
-                    assertion=r["assertion"],
+            entries = []
+            for row in group:
+                node = row["node"]
+                observed = red_results.get(node)
+                verdict = {"PASS": "BASELINE_PASS", "RED": "RED"}.get(
+                    observed, "INVALID_RED"
                 )
-                for r in group
-            ]
+                if (
+                    observed == "RED"
+                    and matched.get(safe_node(node)) != row["assertion"]
+                ):
+                    verdict = "INVALID_RED"
+                if expectations[tc] == "new_behavior" and observed != "RED":
+                    verdict = "INVALID_RED"
+                if expectations[tc] == "baseline_protection" and observed != "PASS":
+                    verdict = "INVALID_RED"
+                entries.append(dict(node=node, red=verdict, assertion=row["assertion"]))
+            state["cases"][tc] = entries
         red_states = {r["red"] for group in state["cases"].values() for r in group}
         if invalid_red or "INVALID_RED" in red_states:
             return dict(state, status="INVALID_RED")
@@ -482,20 +561,42 @@ def verify(command, repo, task, base, spec, head, tests):
         require(command == "verify-green", "unknown test command")
         retained = set()
         active_cases = {}
-        for path in manifests(repo, head):
+        prior_paths = set(manifests(repo, base))
+        historical = {
+            p: contract_at(repo, base, Path(p).name.removesuffix(".tests.json"))
+            for p in prior_paths
+        }
+        replacement = replacement_targets(
+            [h.mapping["replacements"] for h in historical.values()]
+            + [contract.mapping["replacements"]]
+        )
+        head_paths = set(manifests(repo, head))
+        for path, prior in historical.items():
+            if prior.mapping["replacements"]:
+                require(path in head_paths, "approved replacement history removed")
+        for path in head_paths:
             current_contract = contract_at(
                 repo, head, Path(path).name.removesuffix(".tests.json")
             )
+            prior_edges = (
+                historical[path].mapping["replacements"] if path in historical else {}
+            )
+            current_edges = current_contract.mapping["replacements"]
+            require(
+                all(current_edges.get(n) == entry for n, entry in prior_edges.items()),
+                "approved replacement history changed",
+            )
+            if current_contract.manifest["task_id"] != contract.manifest["task_id"]:
+                require(
+                    current_edges == prior_edges, "unapproved replacement declaration"
+                )
             for case in current_contract.manifest["test_cases"]:
                 if case["required"]:
                     active_cases[(current_contract.manifest["task_id"], case["id"])] = {
                         row["node"]
                         for row in current_contract.mapping["cases"][case["id"]]
                     }
-        for path in manifests(repo, base):
-            historic = contract_at(
-                repo, base, Path(path).name.removesuffix(".tests.json")
-            )
+        for historic in historical.values():
             for c in historic.manifest["test_cases"]:
                 if c["required"]:
                     for row in historic.mapping["cases"][c["id"]]:
@@ -504,14 +605,13 @@ def verify(command, repo, task, base, spec, head, tests):
                             (historic.manifest["task_id"], c["id"]), set()
                         )
                         require(
-                            node in active or node in contract.mapping["replacements"],
+                            node in active or node in replacement,
                             "prior mandatory binding removed without approved replacement",
                         )
                         if row["profile"] in profiles:
                             retained.add(node)
         passed = set()
         good = True
-        replacement = contract.mapping["replacements"]
         if "documents" in profiles:
             git(repo, "diff", "--check", base, head)
             state["documents"] = "PASS"
@@ -539,11 +639,7 @@ def verify(command, repo, task, base, spec, head, tests):
                     and bool(results)
                     and all(v == "PASS" for v in results.values())
                 )
-        missing = {
-            n
-            for n in retained - passed
-            if replacement.get(n, {}).get("node") not in passed
-        }
+        missing = {n for n in retained - passed if replacement.get(n) not in passed}
         state["missing"] = sorted(safe_node(n) for n in missing)
         for group in state["cases"].values():
             for entry in group:

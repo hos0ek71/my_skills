@@ -5,7 +5,7 @@ import re
 import sys
 
 from review_gate import api, flat_pages
-from spec_validator import Missing, ancestor, valid_sha
+from spec_validator import Missing, ancestor, contract_at, valid_sha
 
 
 def plan(repo, pr, base, head):
@@ -24,10 +24,14 @@ def plan(repo, pr, base, head):
         )
         if match and comment["author_association"] == "OWNER":
             task, spec, tests = match.groups()
-            ancestor(repo, base, spec)
+            approved_base = contract_at(repo, spec, task).manifest["base_sha"]
+            ancestor(repo, approved_base, base)
+            ancestor(repo, approved_base, spec)
             ancestor(repo, spec, tests)
             ancestor(repo, tests, head)
-            return dict(task=task, base=base, spec=spec, tests=tests, head=head)
+            return dict(
+                task=task, base=approved_base, spec=spec, tests=tests, head=head
+            )
     raise Missing("missing repository owner contract pin")
 
 

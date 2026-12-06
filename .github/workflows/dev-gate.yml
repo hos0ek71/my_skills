@@ -23,6 +23,7 @@ jobs:
           git -C source cat-file -e "$BASE_SHA^{commit}"
           git -C source cat-file -e "$HEAD_SHA^{commit}"
       - name: Select policy and pinned contract
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -35,13 +36,21 @@ jobs:
             test "$PR_NUMBER" = 23
             echo 'Bootstrap: candidate runner; independent validation still required.' >> "$GITHUB_STEP_SUMMARY"
             git -C source archive "$HEAD_SHA" dev-harness | tar -x -C policy
-            jq -n --arg base "$BASE_SHA" --arg head "$HEAD_SHA" '{task:"dev-harness-foundation",base:$base,head:$head,spec:"c7ecc943a4bc8b716c963fc2e1890e6e33e479e9",tests:"989ddec0b917a62bc4da3eb798d792acba3e54c7"}' > plan.json
+            git -C source merge-base --is-ancestor 30fad41213161c1423c699efc0e4ad24055cdc1d "$BASE_SHA"
+            jq -n --arg base 30fad41213161c1423c699efc0e4ad24055cdc1d --arg head "$HEAD_SHA" '{task:"dev-harness-foundation",base:$base,head:$head,spec:"c7ecc943a4bc8b716c963fc2e1890e6e33e479e9",tests:"c801fa64556ecf0a6e7e010f78a2d74b371987ff"}' > plan.json
           fi
+          if jq -e '.legacy == true' plan.json >/dev/null; then
+            echo 'legacy=true' >> "$GITHUB_OUTPUT"
+            echo 'NOT_APPLICABLE: PR predates the harness. Existing CI jobs retain their own scope.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo 'legacy=false' >> "$GITHUB_OUTPUT"
           for file in workout-mcp/requirements-test.txt workout-mcp/requirements.txt job-serch/mcp_server/requirements.txt plugins/requirements.txt; do
             dest="image/${file//\//_}"
             git -C source show "$BASE_SHA:$file" > "$dest"
           done
       - name: Prepare tools from base dependencies
+        if: steps.plan.outputs.legacy == 'false'
         run: |
           set -eu
           cat > image/Dockerfile <<'DOCKER'
@@ -66,6 +75,7 @@ jobs:
           fi
           docker build -q -t dh-offline image
       - name: Replay tests in disposable offline container
+        if: steps.plan.outputs.legacy == 'false'
         run: |
           set -eu
           set +e
@@ -76,15 +86,17 @@ jobs:
               "$(pg_config --bindir)/pg_ctl" -D /tmp/pg -l /tmp/pglog -o "-k /tmp -h 127.0.0.1" -w start >/dev/null
             fi
             exec python /policy/ci_check.py /repo "$1" /plan.json
-          ' dh "$HEAD_SHA" > "$RUNNER_TEMP/dh-result.json"
+          ' dh "$HEAD_SHA" > "$RUNNER_TEMP/dh-replay.json"
           rc=$?
           set -e
+          jq --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson pr "$PR_NUMBER" --arg base "$BASE_SHA" \
+            '. + {ci_run_id:$run,ci_run_attempt:$attempt,pr:$pr,integration_base:$base}' "$RUNNER_TEMP/dh-replay.json" > "$RUNNER_TEMP/dh-result.json"
           jq '{status, cases: (.cases // {} | length), runs: [.runs[]? | {id,exit_code,status,profile,count:(.collected|length)}]}' "$RUNNER_TEMP/dh-result.json"
           exit "$rc"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.plan.outputs.legacy == 'false'
         with:
-          name: dh-validation
+          name: dh-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dh-result.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
