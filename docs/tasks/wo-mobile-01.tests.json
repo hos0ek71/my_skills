@@ -1,0 +1,306 @@
+{
+  "schema_version": 1,
+  "task_id": "WO-MOBILE-01",
+  "spec_path": "docs/tasks/wo-mobile-01.md",
+  "base_sha": "e234ddcead98c3fa4c068074f992e6ccf3b6d2e9",
+  "requirements": [
+    {
+      "id": "AC-1",
+      "description": "기존 Python 기록 입력·확정 및 장애 복구 결과가 보존된다."
+    },
+    {
+      "id": "AC-2",
+      "description": "같은 날의 기구 이력 분리와 데이터 품질에 따른 분석 결과가 보존된다."
+    },
+    {
+      "id": "AC-3",
+      "description": "기존 변경 제안·승인·복원과 점검 기능 활성화 경계가 보존된다."
+    }
+  ],
+  "categories": {
+    "normal": {
+      "applicability": "applicable",
+      "reason": "합성 운동 기록을 조회·저장하고 루틴 변경을 적용한다."
+    },
+    "boundary": {
+      "applicability": "applicable",
+      "reason": "오래된 세션과 목표 세트보다 적은 세션을 구분한다."
+    },
+    "data_quality": {
+      "applicability": "applicable",
+      "reason": "누락된 중량과 맨몸을 다른 상태로 분류한다."
+    },
+    "invalid_input": {
+      "applicability": "applicable",
+      "reason": "세트값이 없거나 현재 분석에 속하지 않는 후보를 선택하면 거부한다."
+    },
+    "authorization": {
+      "applicability": "applicable",
+      "reason": "다른 owner의 점검·승인 토큰을 쓸 수 없어야 한다."
+    },
+    "state_transition": {
+      "applicability": "applicable",
+      "reason": "분석·미리보기·승인·취소·복원의 순서를 보존한다."
+    },
+    "idempotency": {
+      "applicability": "applicable",
+      "reason": "확정 토큰 재전송과 중복 페이로드 처리가 달라진다."
+    },
+    "concurrency": {
+      "applicability": "applicable",
+      "reason": "초안 revision과 취소·승인 경합에서 한 결과만 채택한다."
+    },
+    "failure_recovery": {
+      "applicability": "applicable",
+      "reason": "응답을 잃었을 때 확정 쓰기를 중복 실행하지 않는다."
+    },
+    "feature_isolation": {
+      "applicability": "applicable",
+      "reason": "점검 비활성화 상태 및 기존 운영 라우트가 보존된다."
+    },
+    "regression": {
+      "applicability": "applicable",
+      "reason": "기존 서비스·분석과 전체 Workout 회귀가 유지되어야 한다."
+    },
+    "external_services": {
+      "applicability": "applicable",
+      "reason": "기존 로컬 분석은 모델·로그인 토큰 발급 없이 합성 입력만으로 수행된다."
+    }
+  },
+  "test_cases": [
+    {
+      "id": "TC-1",
+      "requirements": [
+        "AC-1"
+      ],
+      "categories": [
+        "normal",
+        "regression"
+      ],
+      "type": "integration",
+      "precondition": "합성 엑셀 서비스의 기본 루틴",
+      "input": "PUSH A와 REST",
+      "action": "루틴 선택 및 상세를 조회",
+      "expected": "6개 선택지, PUSH A의 종목 5개, REST의 종목 0개",
+      "side_effects": "조회 전용",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-2",
+      "requirements": [
+        "AC-1"
+      ],
+      "categories": [
+        "concurrency",
+        "state_transition"
+      ],
+      "type": "integration",
+      "precondition": "키 d의 revision 0",
+      "input": "중량 50, 오래된 revision 0의 후속 중량 0",
+      "action": "저장 후 다시 열고 오래된 revision으로 변경",
+      "expected": "재조회 값 50, revision 1, 오래된 쓰기 거부",
+      "side_effects": "먼저 저장한 데이터 유지",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-3",
+      "requirements": [
+        "AC-1"
+      ],
+      "categories": [
+        "invalid_input"
+      ],
+      "type": "integration",
+      "precondition": "완료한 종목과 세트 세 개",
+      "input": "벤치프레스 3세트 반복수 빈칸",
+      "action": "저장 페이로드 정규화",
+      "expected": "예외가 종목 및 3세트를 특정",
+      "side_effects": "저장 진행 없음",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-4",
+      "requirements": [
+        "AC-1"
+      ],
+      "categories": [
+        "normal",
+        "idempotency"
+      ],
+      "type": "integration",
+      "precondition": "합성 날짜에 확정 기록 없음",
+      "input": "40 중량에서 11/10/9회",
+      "action": "미리보기 후 확정, 같은 토큰과 동일 페이로드 재전송",
+      "expected": "데이터 1행 증가, 동일 결과 및 duplicate",
+      "side_effects": "미리보기에서 원본 변경 없음, 재시도에서 추가 행 없음",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-5",
+      "requirements": [
+        "AC-1"
+      ],
+      "categories": [
+        "failure_recovery"
+      ],
+      "type": "integration",
+      "precondition": "테스트 저장소에서 쓰기 직후 응답 유실",
+      "input": "같은 확인 토큰",
+      "action": "확정 후 같은 요청 재시도",
+      "expected": "verification_pending 후 verified",
+      "side_effects": "쓰기 호출 한 번",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-6",
+      "requirements": [
+        "AC-2"
+      ],
+      "categories": [
+        "normal",
+        "idempotency"
+      ],
+      "type": "integration",
+      "precondition": "하이로우 기구 미지정 과거 기록과 두 기구",
+      "input": "같은 날짜에 Life Fitness 35, Nautilus 20",
+      "action": "각 기구를 미리보기·확정한 뒤 재조회",
+      "expected": "각 이력의 중량이 35와 20으로 분리됨",
+      "side_effects": "기구 기록은 두 행, 종전 기구 미지정 이력 유지",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-7",
+      "requirements": [
+        "AC-2"
+      ],
+      "categories": [
+        "boundary",
+        "data_quality"
+      ],
+      "type": "unit",
+      "precondition": "합성 중량 30, 목표 세트 3개",
+      "input": "마지막 운동 40일 후, 후속 기록에 세트 2개",
+      "action": "저장된 합성 세션으로 분석",
+      "expected": "stale과 incomplete 구분, 비교 가능한 spark 유지",
+      "side_effects": "읽기 전용",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-8",
+      "requirements": [
+        "AC-2"
+      ],
+      "categories": [
+        "data_quality"
+      ],
+      "type": "unit",
+      "precondition": "맨몸·중량 미기록·부분 중량 세션",
+      "input": "0인 맨몸, 중량 null, 배열 중 null",
+      "action": "기존 progress 계산",
+      "expected": "맨몸 volume 없음, 일부 중량 미기록은 incomplete",
+      "side_effects": "읽기 전용",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-9",
+      "requirements": [
+        "AC-3"
+      ],
+      "categories": [
+        "state_transition",
+        "regression"
+      ],
+      "type": "integration",
+      "precondition": "기본 버전 0 및 합성 소유자",
+      "input": "상하체 분할, 이전 버전 0",
+      "action": "제안 후 승인, 새 변경 후 오래된 토큰 적용 시도, 기본 구성 복원",
+      "expected": "제안 때 버전 0, 중복 적용 표시, 오래된 제안 거절, 새 버전으로 복원",
+      "side_effects": "새 버전 누적, 이전 버전 조회 가능",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-10",
+      "requirements": [
+        "AC-3"
+      ],
+      "categories": [
+        "authorization",
+        "invalid_input"
+      ],
+      "type": "integration",
+      "precondition": "합성 점검 ID와 후보 목록",
+      "input": "다른 사용자, 위조 후보, 기록 변경, 만료",
+      "action": "미리보기 요청",
+      "expected": "존재하지 않는 자원 및 오래된 스냅샷 등을 거부",
+      "side_effects": "유효한 신규 토큰 발급 없음",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-11",
+      "requirements": [
+        "AC-3"
+      ],
+      "categories": [
+        "concurrency"
+      ],
+      "type": "integration",
+      "precondition": "선택 후보의 적용 토큰이 살아 있음",
+      "input": "동시 승인과 취소",
+      "action": "두 요청을 경합시킴",
+      "expected": "유효한 적용 또는 취소 한 가지 결과",
+      "side_effects": "최대 한 번의 루틴 변경",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-12",
+      "requirements": [
+        "AC-3"
+      ],
+      "categories": [
+        "feature_isolation"
+      ],
+      "type": "integration",
+      "precondition": "기본 설정 또는 운영 환경",
+      "input": "점검 분석 요청",
+      "action": "웹 페이지와 라우트 조회",
+      "expected": "점검 스크립트 미노출, 분석 요청 404",
+      "side_effects": "운영 상태 변경 없음",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-13",
+      "requirements": [
+        "AC-3"
+      ],
+      "categories": [
+        "external_services",
+        "normal"
+      ],
+      "type": "integration",
+      "precondition": "격리 DB와 웹 테스트 인증, 실제 모델 미구성",
+      "input": "PUSH A, strength, balanced",
+      "action": "점검 분석 요청",
+      "expected": "source=local, 6축, selection_revision=0, token 미포함",
+      "side_effects": "외부 모델 호출 없이 분석, 루틴 승인 없음",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    }
+  ],
+  "regression_suites": [
+    "workout",
+    "security",
+    "documents"
+  ]
+}

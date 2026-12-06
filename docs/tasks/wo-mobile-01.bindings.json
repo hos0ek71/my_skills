@@ -1,0 +1,96 @@
+{
+  "cases": {
+    "TC-1": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_service.py::test_all_routines",
+        "assertion": ""
+      }
+    ],
+    "TC-2": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_service.py::test_draft_recovery_and_conflict",
+        "assertion": ""
+      }
+    ],
+    "TC-3": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_service.py::test_errors_name_the_exercise_and_set",
+        "assertion": ""
+      }
+    ],
+    "TC-4": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_service.py::test_save_readback_and_duplicate",
+        "assertion": ""
+      }
+    ],
+    "TC-5": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_service.py::test_upload_uncertainty_no_blind_retry",
+        "assertion": ""
+      }
+    ],
+    "TC-6": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_equipment.py::test_equipment_only_history_and_same_day_separate_save",
+        "assertion": ""
+      }
+    ],
+    "TC-7": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_progress.py::ProgressStatusTest::test_old_and_incomplete_latest_sessions",
+        "assertion": ""
+      }
+    ],
+    "TC-8": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_progress.py::ProgressStatusTest::test_bodyweight_and_unrecorded_weight",
+        "assertion": ""
+      }
+    ],
+    "TC-9": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_routines.py::RoutineVersionsTest::test_overhaul_apply_and_restore",
+        "assertion": ""
+      }
+    ],
+    "TC-10": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_routine_review_selection.py::test_foreign_stale_expired_and_unknown_choices_issue_no_token",
+        "assertion": ""
+      }
+    ],
+    "TC-11": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_routine_review_selection.py::test_approval_racing_cancel_has_only_one_effect",
+        "assertion": ""
+      }
+    ],
+    "TC-12": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_routine_review_http.py::test_review_disabled_by_default_and_on_production",
+        "assertion": ""
+      }
+    ],
+    "TC-13": [
+      {
+        "profile": "workout",
+        "node": "workout-mcp/tests/test_routine_review_http.py::test_analyze_in_product_app_without_model_or_token",
+        "assertion": ""
+      }
+    ]
+  },
+  "replacements": {}
+}
