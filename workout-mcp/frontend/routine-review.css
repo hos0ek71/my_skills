@@ -1,0 +1,29 @@
+#routineReviewToggle {
+  width: 100%; margin: 0 0 12px; color: var(--accent);
+}
+#routineReview {
+  margin: 0 0 18px; padding: clamp(12px, 3vw, 22px); overflow-wrap: anywhere;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--card);
+}
+#routineReview[hidden], #routineReview [hidden], #routineReviewToggle[hidden] { display: none; }
+#routineReview h3 { margin-block: 0 8px; }
+#routineReview h4 { margin-block: 14px 4px; }
+#routineReview p { margin-block: 6px; }
+#routineReview fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+#routineReview ul { margin-block: 4px 10px; padding-inline-start: 20px; }
+#routineReview .review-options, #routineReview .review-goals {
+  display: grid; gap: 10px; margin-block: 10px;
+}
+#routineReview .review-goals { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+#routineReview select { display: block; width: 100%; min-height: 40px; }
+#routineReview details { margin-block: 8px; }
+#routineReview summary { cursor: pointer; }
+#routineReview .review-choice {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;
+  align-items: start; padding: 10px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--bg);
+}
+#routineReview .review-choice input { width: 18px; height: 18px; margin: 3px 0; }
+#routineReview .review-choice small { display: block; color: var(--sub); margin-top: 4px; }
+#routineReview .review-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 12px; }
+#routineReviewStatus:empty { display: none; }

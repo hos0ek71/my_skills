@@ -30,7 +30,7 @@ def agent_error(code, status):
     return _respond({'state': 'error', 'source': 'server', 'error': code}, status)
 
 
-async def _read_one(request, limit, field):
+async def read_object(request, limit):
     if request.headers.get('content-type', '').split(';', 1)[0].lower() != 'application/json':
         return None, agent_error('invalid_media_type', 415)
     body = bytearray()
@@ -40,29 +40,38 @@ async def _read_one(request, limit, field):
         body.extend(chunk)
     try:
         parsed = strict_json(body)
-        if type(parsed) is dict and parsed.keys() == {field} and type(parsed[field]) is str:
-            return parsed[field], None
+        if type(parsed) is dict:
+            return parsed, None
     except (ValueError, RecursionError):
         pass
     return None, agent_error('invalid_agent_request', 400)
 
 
-def add_agent_routes(api, engine, service, verifier, origin, *, observer=None):
-    async def authenticate(request):
-        if request.headers.get('origin') not in (None, origin):
-            return None, agent_error('invalid_origin', 403)
-        header = request.headers.get('authorization', '')
-        user = None
-        if len(header) <= MAX_TOKEN + 7 and header.lower().startswith('bearer '):
-            user = await run_in_threadpool(verifier.verify, header[7:])
-        if user is None:
-            return None, agent_error('login_required', 401)
-        return user, None
+async def _read_one(request, limit, field):
+    parsed, failure = await read_object(request, limit)
+    if failure is not None:
+        return None, failure
+    if parsed.keys() != {field} or type(parsed[field]) is not str:
+        return None, agent_error('invalid_agent_request', 400)
+    return parsed[field], None
 
+
+async def authenticate(request, verifier, origin):
+    if request.headers.get('origin') not in (None, origin):
+        return None, agent_error('invalid_origin', 403)
+    header = request.headers.get('authorization', '')
+    user = None
+    if len(header) <= MAX_TOKEN + 7 and header.lower().startswith('bearer '):
+        user = await run_in_threadpool(verifier.verify, header[7:])
+    if user is None:
+        return None, agent_error('login_required', 401)
+    return user, None
+
+def add_agent_routes(api, engine, service, verifier, origin, *, observer=None):
     @api.post('/api/agent/chat')
     async def chat(request: Request):
         started = monotonic()
-        user, failure = await authenticate(request)
+        user, failure = await authenticate(request, verifier, origin)
         if failure is not None:
             return failure
         auth_ms = round((monotonic() - started) * 1000)
@@ -84,9 +93,11 @@ def add_agent_routes(api, engine, service, verifier, origin, *, observer=None):
         finally:
             auth_context_var.reset(context)
 
+
+def add_confirm_route(api, service, verifier, origin, *, chat_enabled):
     @api.post('/api/agent/confirm')
     async def confirm(request: Request):
-        user, failure = await authenticate(request)
+        user, failure = await authenticate(request, verifier, origin)
         if failure is not None:
             return failure
         value, failure = await _read_one(request, 512, 'proposal_token')
@@ -96,7 +107,12 @@ def add_agent_routes(api, engine, service, verifier, origin, *, observer=None):
             return agent_error('invalid_agent_request', 400)
         context = auth_context_var.set(AuthenticatedUser(user))
         try:
-            result = await run_in_threadpool(service.confirm_agent_proposal, value)
+            sources = set()
+            if chat_enabled:
+                sources.add('chat')
+            if getattr(api.state, 'review_available', False):
+                sources.add('review')
+            result = await run_in_threadpool(service.confirm_agent_proposal, value, active_sources=sources)
             return _respond({'state': 'applied', 'source': 'server',
                              'version': result['version'], 'already_applied': result.get('already_applied', False)})
         except Blocked as error:
@@ -111,4 +127,5 @@ def add_agent_routes(api, engine, service, verifier, origin, *, observer=None):
 def create_isolated_agent_app(engine, service, verifier, origin, *, observer=None):
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     add_agent_routes(api, engine, service, verifier, origin, observer=observer)
+    add_confirm_route(api, service, verifier, origin, chat_enabled=True)
     return api

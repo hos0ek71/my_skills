@@ -74,7 +74,7 @@ class SessionTokenVerifier:
         )
 
 
-def _page(issuer, publishable_key, *, agent_enabled=False, agent_mode='synthetic'):
+def _page(issuer, publishable_key, *, agent_enabled=False, agent_mode='synthetic', review_enabled=False):
     widget = (FRONTEND / 'widget.html').read_text(encoding='utf-8')
     clerk = escape(issuer.rstrip('/') + '/npm', quote=True)
     publishable_key = escape(publishable_key, quote=True)
@@ -94,13 +94,16 @@ def _page(issuer, publishable_key, *, agent_enabled=False, agent_mode='synthetic
         head += ('<link rel="stylesheet" href="/agent-chat.css">'
                  f'<script id="workoutAgentScript" data-agent-mode="{mode}" '
                  'type="module" src="/agent-chat.js"></script>')
+    if review_enabled:
+        head += ('<link rel="stylesheet" href="/routine-review.css">'
+                 '<script type="module" src="/routine-review.js"></script>')
     if widget.count('</head>') != 1:
         raise RuntimeError('widget.html must contain one </head>')
     return widget.replace('</head>', head + '</head>')
 
 
 def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key, agent_enabled=False,
-                   agent_mode='synthetic', agent_host=None):
+                   agent_mode='synthetic', agent_host=None, review_enabled=False):
     tools = {
         'open_workout': service.open, 'get_routine': service.routine, 'get_draft': service.draft,
         'save_draft': service.save_draft, 'prepare_save': service.prepare, 'commit_save': service.commit,
@@ -124,8 +127,10 @@ def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key, a
     async def app_page(request: Request):
         if not publishable_key:
             return HTMLResponse('웹 로그인이 설정되지 않았습니다.', status_code=503, headers=PAGE_HEADERS)
-        show_agent = agent_enabled and (agent_host is None or request.headers.get('host') == agent_host)
-        return HTMLResponse(_page(issuer, publishable_key, agent_enabled=show_agent, agent_mode=agent_mode),
+        allowed_host = agent_host is None or request.headers.get('host') == agent_host
+        show_review = review_enabled and allowed_host and api.state.review_available
+        return HTMLResponse(_page(issuer, publishable_key, agent_enabled=agent_enabled and allowed_host,
+                                  agent_mode=agent_mode, review_enabled=show_review),
                             headers=PAGE_HEADERS)
 
     @api.get('/manifest.webmanifest', include_in_schema=False)
@@ -143,6 +148,10 @@ def add_web_routes(api, service, *, issuer, origin, verifier, publishable_key, a
 
     if agent_enabled:
         for name in ('agent-chat.js', 'agent-chat.css'):
+            api.add_api_route(f'/{name}', static_file(FRONTEND / name), include_in_schema=False)
+
+    if review_enabled:
+        for name in ('routine-review.js', 'routine-review.css'):
             api.add_api_route(f'/{name}', static_file(FRONTEND / name), include_in_schema=False)
 
     @api.post('/api/tool', include_in_schema=False)

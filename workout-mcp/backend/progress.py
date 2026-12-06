@@ -8,7 +8,7 @@ Thresholds (4/6 sessions, 5%, 21/28/42 days) are app defaults, not physiological
 
 import math
 import statistics
-from datetime import date
+from datetime import date, timedelta
 
 LB_TO_KG = 0.45359237
 STALE_DAYS = 28
@@ -144,6 +144,10 @@ def _mark_prs(sessions, sets):
             best_single = max(best_single, top)
 
 
+def comparison_start(last_day):
+    return last_day - timedelta(days=WINDOW_DAYS)
+
+
 def _status(kind, latest, segment, today):
     labels = LABELS.get(kind, LABELS['weighted'])
     if (today - latest.date).days > STALE_DAYS:
@@ -155,7 +159,8 @@ def _status(kind, latest, segment, today):
         return 'weight_up', '증량 달성', '직전 중량에서 모든 세트가 범위 상단에 닿았고, 새 중량에서 모든 세트가 하단 이상입니다.'
     if segment['pending']:
         return 'adapting', '새 중량 적응 중', '새 중량에서 모든 세트가 반복 범위 하단에 닿으면 증량 달성입니다.'
-    window = [s for s in runs if (latest.date - s.date).days <= WINDOW_DAYS]
+    start = comparison_start(latest.date)
+    window = [s for s in runs if s.date >= start]
     totals = [s.total for s in window]
     if len(window) < 4:
         return 'collecting', '기준 수집 중', f'같은 중량으로 {len(window)}회 기록 · 4회부터 추세를 판정합니다.'

@@ -362,6 +362,7 @@ async function openProgressDetail(lookup,fromCard=false) {
   if (busy) return;
   busy=true;
   if (fromCard) {
+    window.workoutWeb?.onReviewContext?.(null);
     $('session').hidden=true;
     $('progressView').hidden=false;
     $('progressBack').hidden=true;
@@ -377,6 +378,7 @@ async function openProgressDetail(lookup,fromCard=false) {
       $('progressView').hidden=true;
       $('session').hidden=false;
       $('progressBack').hidden=false;
+      publishReviewContext();
     } else {
       $('progressList').hidden=false;
     }
@@ -535,6 +537,7 @@ function lockEditor(locked) {
 }
 async function select(routine,date) {
   if (busy) return;
+  window.workoutWeb?.onReviewContext?.(null);
   busy=true;
   lockEditor(true);
   $('selector').querySelectorAll('button').forEach(button => button.disabled=true);
@@ -565,6 +568,7 @@ async function select(routine,date) {
     busy=false;
     lockEditor(false);
     if (store) renderSummary();
+    publishReviewContext();
     $('selector').querySelectorAll('button').forEach(button => button.disabled=false);
   }
 }
@@ -642,6 +646,7 @@ function renderSummary(){const p=payload(),n=p.records.length,total=activeRecord
 $('memo').oninput=()=>update(()=>store.memo=$('memo').value);
 $('back').onclick=async () => {
   if (busy) return;
+  window.workoutWeb?.onReviewContext?.(null);
   busy=true;
   lockEditor(true);
   try {
@@ -657,6 +662,7 @@ $('back').onclick=async () => {
     busy=false;
     lockEditor(false);
     if (store) renderSummary();
+    publishReviewContext();
   }
 };
 $('date').onchange=async () => {
@@ -679,6 +685,7 @@ async function refreshPlanForPreview(isCurrent=()=>true) {
     plan=nextPlan;
     store=merged.data;
     renderSession();
+    publishReviewContext();
     if (merged.changed) scheduleDraftSave();
     if (orderChanged) {
       $('saveStatus').textContent='루틴이 변경됐습니다. 최신 운동 목록을 확인한 뒤 다시 미리보기를 열어 주세요.';
@@ -734,7 +741,17 @@ async function syncAgentRoutine(confirm,isCurrent) {
     $('selector').querySelectorAll('button').forEach(button=>button.disabled=false);
   }
 }
-if (window.workoutWeb) window.workoutWeb.agentWorkout={syncRoutine:syncAgentRoutine,renderProgress:renderProgressDetail};
+function reviewContext() {
+  if (!store || !plan?.source_verified || !plan.exercises.length || $('session').hidden) return null;
+  return {routine:store.routine, date:store.date, plan,
+    routines:initial.routines.filter(r=>r.id!=='REST').map(r=>({id:r.id, label:r.label}))};
+}
+function publishReviewContext() {
+  if (window.workoutWeb?.onReviewContext) window.workoutWeb.onReviewContext(reviewContext());
+}
+if (window.workoutWeb) window.workoutWeb.agentWorkout={
+  syncRoutine:syncAgentRoutine,renderProgress:renderProgressDetail,reviewContext,
+};
 
 async function prepareSave(){
   if(busy)return;
@@ -772,6 +789,8 @@ async function commitSave(){
   busy=true;hideResult();lockForSave(true);$('commit').disabled=true;$('saveStatus').textContent='저장하는 중…';renderSummary();
   try{
     const r=await call('commit_save',{token});
+    window.workoutWeb?.onReviewContext?.(null);
+    publishReviewContext();
     token=null;$('confirmation').hidden=true;$('saveStatus').textContent='';
     showResult('ok','저장 완료',`${r.preview?.date||store.date} · ${plan.label}\n${r.message||'운동 기록을 저장했습니다.'} 다음에 이 루틴을 열면 최근 기록에 반영됩니다.`,(r.preview?.records||[]).map(summaryLine),
       [['최근 기록 새로고침',()=>select(store.routine,store.date),true],['다른 루틴 기록하기',()=>$('back').click()]]);

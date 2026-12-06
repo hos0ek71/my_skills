@@ -1,5 +1,6 @@
 """Vercel ASGI entry point for the authenticated, per-account workout app."""
 
+import logging
 import os
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
@@ -16,7 +17,7 @@ from backend.agent_preview import (
     preview_audit, preview_provider, preview_resource, uses_preview_workout, valid_preview_services,
 )
 from backend.agent_public import public_message
-from backend.agent_routes import add_agent_routes, agent_error
+from backend.agent_routes import add_agent_routes, add_confirm_route, agent_error
 from backend.agent_tools import ToolExecutor
 from backend.mcp_server import create_server
 from backend.oauth import OAuthTokenVerifier
@@ -28,7 +29,7 @@ from backend.web import SessionTokenVerifier, add_web_routes, publishable_key_fo
 def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=None,
                session_verifier=None, publishable_key=None, session_audience=None, equipment_read_only=False,
                agent_enabled=False, agent_provider=None, agent_public_messages=(),
-               agent_public_lookup=None, agent_mode='synthetic', agent_observer=None):
+               agent_public_lookup=None, agent_mode='synthetic', agent_observer=None, review_enabled=False):
     resource = urlsplit(resource_url)
     if (resource.scheme != 'https' or not resource.hostname or resource.path != '/mcp'
             or resource.username or resource.query or resource.fragment):
@@ -50,6 +51,11 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
     service = NeonWorkoutService(store)
     chat_available = agent_enabled and agent_provider is not None and bool(agent_public_messages or agent_public_lookup)
     agent_host = resource.netloc if agent_mode == 'live' else None
+    review = None
+    if review_enabled:
+        from backend.routine_review_routes import add_review_routes
+        from backend.routine_review_service import RoutineReviewService
+        review = RoutineReviewService(service)
     required_scopes = ['profile']
     mcp = create_server(
         service, token_verifier=token_verifier,
@@ -67,10 +73,19 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
     @asynccontextmanager
     async def lifespan(_):
         await run_in_threadpool(store.initialize)
+        if review is not None:
+            try:
+                await run_in_threadpool(review.initialize)
+                api.state.review_available = True
+            except Exception:
+                api.state.review_available = False
+                logging.getLogger(__name__).warning('Routine review schema is unavailable')
         async with mcp.session_manager.run():
             yield
 
     api = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    api.state.review_available = review is not None
 
     @api.get('/.well-known/oauth-protected-resource/mcp')
     async def protected_resource():
@@ -82,16 +97,23 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
 
     @api.middleware('http')
     async def prevent_draft_caching(request, call_next):
-        if request.url.path.startswith('/api/agent/'):
-            if not chat_available:
+        path = request.url.path
+        review_path = path.startswith('/api/routine-review/')
+        if review_path or path.startswith('/api/agent/'):
+            if review_path and review is None:
+                return agent_error('review_disabled', 404)
+            review_confirm = path == '/api/agent/confirm' and review is not None
+            if not review_path and not review_confirm and not chat_available:
                 return (agent_error('agent_not_configured', 503) if agent_enabled else
                         agent_error('agent_disabled', 404))
             if agent_host and request.headers.get('host') != agent_host:
                 return agent_error('invalid_origin', 403)
+            if review_path and not api.state.review_available:
+                return agent_error('review_unavailable', 503)
             try:
                 response = await call_next(request)
             except Exception:
-                return agent_error('agent_unavailable', 503)
+                return agent_error('review_unavailable' if review_path else 'agent_unavailable', 503)
             response.headers['Cache-Control'] = 'no-store'
             return response
         response = await call_next(request)
@@ -102,12 +124,16 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
     add_web_routes(
         api, service, issuer=issuer, origin=origin, verifier=session_verifier,
         publishable_key=publishable_key or publishable_key_for(issuer),
-        agent_enabled=chat_available, agent_mode=agent_mode, agent_host=agent_host,
+        agent_enabled=chat_available, agent_mode=agent_mode, agent_host=agent_host, review_enabled=review_enabled,
     )
     if chat_available:
         engine = AgentEngine(agent_provider, ToolExecutor(service), agent_public_messages,
                              public_lookup=agent_public_lookup)
         add_agent_routes(api, engine, service, session_verifier, origin, observer=agent_observer)
+    if chat_available or review is not None:
+        add_confirm_route(api, service, session_verifier, origin, chat_enabled=chat_available)
+    if review is not None:
+        add_review_routes(api, review, session_verifier, origin)
     api.mount('/', mcp_app)
     return api
 
@@ -127,6 +153,7 @@ def from_environment():
             session_audience=audience,
             equipment_read_only=os.getenv('WORKOUT_EQUIPMENT_READ_ONLY') == 'yes',
             agent_enabled=enabled, agent_provider=preview_provider(os.environ),
+            review_enabled=os.getenv('WORKOUT_ROUTINE_REVIEW_ENABLED') == 'yes',
             agent_public_lookup=public_message, agent_mode='live', agent_observer=preview_audit,
         )
     issuer = os.getenv('WORKOUT_OAUTH_ISSUER')
