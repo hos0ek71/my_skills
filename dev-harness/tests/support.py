@@ -42,7 +42,8 @@ DOC = "docs/tasks/sample"
 
 
 class Project:
-    def __init__(self, repo, source=GOOD, base_value=1, old=True, nodes=None, replacement=None):
+    def __init__(self, repo, source=GOOD, base_value=1, old=True, nodes=None, replacement=None,
+                 expectation="new_behavior"):
         self.repo = repo
         git(repo, "init", "-q")
         put(repo, "value.py", f"def value(): return {base_value}\n")
@@ -58,7 +59,8 @@ class Project:
             entry.update(applicability="applicable" if key == "normal" else "not_applicable",
                          reason="fixture scope")
         self.data["test_cases"] = [dict(self.data["test_cases"][1], id="TC-1",
-                                        requirements=["AC-1"], categories=["normal"])]
+                                        requirements=["AC-1"], categories=["normal"],
+                                        red_expectation=expectation)]
         self.binding = {"cases":{"TC-1":[dict(profile="harness_self", node=node,
                                               assertion="value-contract") for node in nodes or [NODE]]},
                         "replacements":replacement or {}}

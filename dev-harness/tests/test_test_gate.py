@@ -24,7 +24,8 @@ def test_baseline(tmp_path):
     ]):
         root = tmp_path / str(i)
         root.mkdir()
-        assert stage(Project(root, source), "verify-red")["status"] == status
+        expectation = "baseline_protection" if status == "BASELINE_PASS" else "new_behavior"
+        assert stage(Project(root, source, expectation=expectation), "verify-red")["status"] == status
 
 
 def test_identity(tmp_path):
