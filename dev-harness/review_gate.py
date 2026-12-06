@@ -67,15 +67,19 @@ def decide(pr, head, base, spec, author, checks_ok, reviews, fixes, passing):
     latest = {}
     incomplete = False
     for review in reviews:
-        if not review["authorized"] or review["author"] == author:
+        if not review["authorized"]:
             continue
         if review.get("invalid"):
             incomplete = True
-        if review["state"] == "CHANGES_REQUESTED":
+        independent = review["author"] != author and review.get("independent", True)
+        if independent and review["state"] == "CHANGES_REQUESTED":
             latest[review["author"]] = "CHANGES_REQUESTED"
-        if review["spec"] != spec:
-            continue
-        if review["head"] == head and review["state"] == "APPROVED":
+        if (
+            independent
+            and review["spec"] == spec
+            and review["head"] == head
+            and review["state"] == "APPROVED"
+        ):
             latest[review["author"]] = "APPROVED"
         for item in review["findings"]:
             required = (
@@ -126,6 +130,8 @@ def decide(pr, head, base, spec, author, checks_ok, reviews, fixes, passing):
             )
             if obs not in rec["observations"]:
                 rec["observations"].append(obs)
+        if not independent or review["spec"] != spec or review["state"] == "DISMISSED":
+            continue
         for resolution in review["resolved"]:
             if not isinstance(resolution, dict):
                 incomplete = True
@@ -183,10 +189,7 @@ def github_reviews(pr, head, implementers):
             continue
         if user not in permissions:
             permission = api("collaborators/" + user + "/permission")["permission"]
-            permissions[user] = (
-                permission in {"admin", "maintain", "write"}
-                and user not in implementers
-            )
+            permissions[user] = permission in {"admin", "maintain", "write"}
         body = row.get("body") or ""
         match = re.search(
             r"(?ms)^" + REVIEW_MARK + r"\s*\n```json\n(.+?)\n```\s*$", body
@@ -211,6 +214,7 @@ def github_reviews(pr, head, implementers):
                 id=row["id"],
                 author=user,
                 authorized=permissions[user],
+                independent=user not in implementers,
                 state=row["state"],
                 head=row["commit_id"],
                 spec=obj.get("spec"),
@@ -263,12 +267,12 @@ def required_workflows(paths):
 def verify(pr, repo, task, base, spec, head, tests):
     contract = validate(repo, task, base, spec, head)
     pull = api(f"pulls/{pr}")
-    require(
-        pull["head"]["sha"] == head
-        and pull["base"]["sha"] == base
-        and pull["state"] == "open",
-        "current PR revisions differ",
-    )
+    if (pull["head"]["sha"], pull["base"]["sha"], pull["state"]) != (
+        head,
+        base,
+        "open",
+    ):
+        raise Missing("current PR revisions differ")
     accepted = {head}
     merge = pull.get("merge_commit_sha")
     if valid_sha(merge):

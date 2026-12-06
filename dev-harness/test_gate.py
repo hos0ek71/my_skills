@@ -87,21 +87,21 @@ def sandbox(args, scratch, db):
     if sys.platform == "darwin":
         # Child harness integration tests inherit the outer kernel policy.
         lib = ctypes.CDLL("/usr/lib/libsandbox.1.dylib")
+        lib.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
         if (
-            lib.sandbox_check(
-                os.getpid(), b"file-read-data", 1, b"/var/root/.ssh/id_rsa"
-            )
-            > 0
+            os.environ.get("DH_NESTED") == "1"
+            and lib.sandbox_check(os.getpid(), None, 0) == 1
         ):
-            if os.environ.get("DH_NESTED") == "1":
-                return args
+            # Both the parent process and the nested fixture already run inside the OS sandbox.
+            return args
         readable = [
             "/System",
             "/usr",
             "/bin",
             "/sbin",
-            "/Library",
-            "/opt/homebrew",
+            "/Library/Developer/CommandLineTools",
+            "/opt/homebrew/Cellar",
+            "/opt/homebrew/opt",
             "/private/etc",
             "/dev",
             sys.prefix,
