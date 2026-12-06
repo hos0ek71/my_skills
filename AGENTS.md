@@ -2,6 +2,7 @@
 
 ## 작업 시작
 
+- 작업 시작 전 [AI 역할 및 책임](docs/AGENT_ROLES.md)을 읽고 자신의 역할과 작업 범위를 확인한다.
 - [요구사항](docs/REQUIREMENTS.md), [구조](docs/ARCHITECTURE.md), [기술 결정](docs/DECISIONS.md), [리뷰 정책](docs/REVIEW_POLICY.md)과 승인된 작업 명세를 읽는다. 하위 `AGENTS.md`와 관련 `SKILL.md`도 적용한다.
 - [작업 명세 양식](docs/tasks/TEMPLATE.md)에 기준 커밋, 범위, 완료 기준, 필요한 테스트와 승인 항목을 기록한다. 모호한 요구사항은 사용자에게 확인한다. 승인 후 범위나 기준을 바꿔야 하면 변경 이유를 제시하고 확인받는다.
 - 병합된 코드와 검토 중인 제안을 구분한다. 프로젝트 동작은 해당 커밋의 코드·테스트·설계 문서로 확인한다.
