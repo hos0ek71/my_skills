@@ -73,7 +73,10 @@ def decide(pr, head, base, spec, author, checks_ok, reviews, fixes, passing):
             incomplete = True
         independent = review["author"] != author and review.get("independent", True)
         if independent and review["state"] == "CHANGES_REQUESTED":
-            latest[review["author"]] = "CHANGES_REQUESTED"
+            # Structured findings carry their own cross-review resolution history.
+            latest[review["author"]] = (
+                "REVIEWED" if review["findings"] else "CHANGES_REQUESTED"
+            )
         if (
             independent
             and review["spec"] == spec
@@ -308,6 +311,41 @@ def verify(pr, repo, task, base, spec, head, tests):
     # Unrecognized required contexts need an independently verified provider/run.
     known = {name for names in workflows.values() for name in names}
     known_contexts = set(protected.get("contexts", [])) <= known
+    if branch["protected"]:
+        # Include ruleset checks that the basic branch endpoint may omit.
+        # A required check outside the verified Actions jobs needs separate evidence.
+        response = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "checks",
+                str(pr),
+                "--repo",
+                REPOSITORY,
+                "--required",
+                "--json",
+                "name,state,link",
+            ],
+            capture_output=True,
+            timeout=60,
+        )
+        links = {
+            j["html_url"]
+            for run in runs
+            if run["repo_ok"] and run["pr_ok"]
+            for j in run["jobs"]
+            if j["status"] == "completed" and j["conclusion"] == "success"
+        }
+        known_contexts = (
+            known_contexts
+            and response.returncode == 0
+            and all(
+                entry["state"] == "SUCCESS" and entry["link"] in links
+                for entry in (
+                    decode(response.stdout) if response.returncode == 0 else []
+                )
+            )
+        )
     trusted = not any(".github/workflows/" + w in paths for w in workflows)
     authors = {pull["user"]["login"]}
     for c in flat_pages(f"pulls/{pr}/commits?per_page=100"):
@@ -317,6 +355,7 @@ def verify(pr, repo, task, base, spec, head, tests):
     events = github_reviews(pr, head, authors)
     fixes = set()
     for event in events:
+        eligible = []
         for item in event["resolved"]:
             if not isinstance(item, dict) or not valid_sha(item.get("fix")):
                 continue
@@ -331,13 +370,9 @@ def verify(pr, repo, task, base, spec, head, tests):
             except (Missing, ValueError):
                 continue
             fixes.add(item["fix"])
-    current = (
-        verify_tests("verify-green", repo, task, base, spec, head, tests)
-        if any(
-            r["authorized"] and r["head"] == head and r["spec"] == spec for r in events
-        )
-        else {}
-    )
+            eligible.append(item)
+        event["resolved"] = eligible
+    current = verify_tests("verify-green", repo, task, base, spec, head, tests)
     passing = (
         {
             node
@@ -363,6 +398,8 @@ def verify(pr, repo, task, base, spec, head, tests):
     result.update(
         task_id=contract.manifest["task_id"],
         tests=tests,
+        checks_ok=checks and known_contexts,
+        execution_status=current["status"],
         bootstrap_or_changed_workflow=not trusted,
         branch_protected=branch["protected"],
         actions=[
@@ -381,9 +418,15 @@ def verify(pr, repo, task, base, spec, head, tests):
         requirements=contract.manifest["requirements"],
     )
     if current:
-        for key in ("runs", "cases", "mapping", "security", "missing", "test_files"):
+        for key in ("runs", "cases", "mapping", "documents", "missing", "test_files"):
             if key in current:
                 result[key] = current[key]
-    if api(f"pulls/{pr}")["head"]["sha"] != head:
+    result["security"] = (
+        "PASS"
+        if check_runs({"security.yml": workflows["security.yml"]}, runs, accepted)
+        else "NEEDS_VERIFICATION"
+    )
+    fresh = api(f"pulls/{pr}")
+    if (fresh["head"]["sha"], fresh["base"]["sha"]) != (head, base):
         result["status"] = "NEEDS_VERIFICATION"
     return result

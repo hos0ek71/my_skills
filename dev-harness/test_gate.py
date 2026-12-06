@@ -390,7 +390,10 @@ def verify(command, repo, task, base, spec, head, tests):
         )
         for path in diff_paths(repo, base, spec):
             require(
-                path.startswith(("docs/", "dev-harness/templates/"))
+                (
+                    path.startswith(("docs/", "dev-harness/templates/"))
+                    and path.endswith((".md", ".json"))
+                )
                 or path
                 in {
                     "AGENTS.md",
@@ -407,7 +410,15 @@ def verify(command, repo, task, base, spec, head, tests):
             mapping={
                 c["id"]: c["requirements"] for c in contract.manifest["test_cases"]
             },
-            test_files=changed,
+            test_files=sorted(
+                set(changed)
+                | {
+                    p
+                    for p in diff_paths(repo, tests, head)
+                    if any(p.startswith(d + "/") for d in directories)
+                    and Path(p).name.startswith("test_")
+                }
+            ),
         )
         required = {c["id"] for c in contract.manifest["test_cases"] if c["required"]}
         rows = {
