@@ -46,7 +46,7 @@ macOS에서 테스트 하위 프로세스는 OS 샌드박스 안에서 임시 �
 
 ## 리뷰 원장과 CI
 
-승인된 작업 base는 명세에서 읽고, 현재 GitHub 통합 base가 그 커밋을 포함하는지 확인한다. 지정된 workflow 경로, 이벤트, 저장소, PR 번호, base/head 쌍, 최신 run·attempt, job 이름·ID와 성공 상태를 확인한다. merge commit 증거의 부모는 정확히 base/head여야 한다. 최신 하네스 실행의 `dh-validation-<run_id>-<attempt>` 산출물을 내려받아 GitHub의 SHA-256, PR·실행·attempt, 작업·승인 base·통합 base·spec·tests·head를 대조한다. 각 TC 결과, 프로세스 종료 상태, 전체 수집 nodeid와 실행 결과는 로컬 재생과 일치해야 한다. 자료가 없거나 만료됐으면 확인이 필요하다. 검사 정책 workflow 자체가 바뀌면 자동 승인할 수 없다. 새 필수 체크가 추가되었거나 현재 GitHub 정보를 읽지 못하면 확인이 필요하다.
+승인된 작업 base는 명세에서 읽고, 현재 GitHub 통합 base가 그 커밋을 포함하는지 확인한다. 지정된 workflow 경로, 이벤트, 저장소, PR 번호, base/head 쌍, 최신 run·attempt, job 이름·ID와 성공 상태를 확인한다. GitHub PR 이벤트가 보고한 base는 예전 SHA일 수 있다. CI는 실제 테스트용 merge commit의 두 번째 부모가 PR HEAD인지 대조하고, 첫 번째 부모에서 정책과 잠금 파일을 읽는다. 리뷰 시에는 현재 대상 브랜치 tip, PR HEAD와 두 부모가 일치하는지 검사하고 산출물의 checkout SHA까지 확인한다. 검토 작업 공간에는 최신 대상 브랜치의 Git 객체가 필요하다. 최신 하네스 실행의 `dh-validation-<run_id>-<attempt>` 산출물을 내려받아 GitHub의 SHA-256, PR·실행·attempt, 작업·승인 base·통합 base·spec·tests·head를 대조한다. 각 TC 결과, 프로세스 종료 상태, 전체 수집 nodeid와 실행 결과는 로컬 재생과 일치해야 한다. 자료가 없거나 만료됐으면 확인이 필요하다. 검사 정책 workflow 자체가 바뀌면 자동 승인할 수 없다. 새 필수 체크가 추가되었거나 현재 GitHub 정보를 읽지 못하면 확인이 필요하다.
 
 권한 있는 독립 검토자가 제출하는 **GitHub PR 리뷰** 끝에 다음 레코드를 붙인다. GitHub가 기록한 reviewed commit과 작성자를 사용한다. 최초/추가 관찰은 같은 finding ID로 누적한다. 개인정보는 리뷰 본문에도 기록하지 않는다. 고칠 항목이 없는 승인 리뷰는 두 배열을 비운다.
 
