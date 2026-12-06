@@ -131,6 +131,9 @@ def zipped(record):
     "fault",
     [
         "valid",
+        "advanced_main",
+        "old_integration_base",
+        "wrong_checkout",
         "absent",
         "task",
         "task_id",
@@ -167,6 +170,15 @@ def test_p1_04_review_requires_current_ci_artifact(tmp_path, monkeypatch, fault)
         state="open",
         user={"login": "author"},
     )
+    main = p.base
+    checkout = p.head
+    if fault in {"advanced_main", "old_integration_base"}:
+        git(tmp_path, "checkout", "-q", "--detach", p.base)
+        put(tmp_path, "existing.txt", "change merged separately on main")
+        main = commit(tmp_path, "advance main")
+        git(tmp_path, "merge", "-q", "--no-ff", p.head, "-m", "test integration")
+        checkout = git(tmp_path, "rev-parse", "HEAD")
+        pull["merge_commit_sha"] = checkout
     repo_name = gate.REPOSITORY
     runs = [
         dict(
@@ -219,7 +231,8 @@ def test_p1_04_review_requires_current_ci_artifact(tmp_path, monkeypatch, fault)
         ci_run_id=100,
         ci_run_attempt=2,
         pr=23,
-        integration_base=p.base,
+        integration_base=p.base if fault == "old_integration_base" else main,
+        checkout_sha=p.base if fault == "wrong_checkout" else checkout,
         runs=[dict(row, id="ci-" + row["id"]) for row in replay["runs"]],
     )
     if fault in pins:
@@ -263,9 +276,16 @@ def test_p1_04_review_requires_current_ci_artifact(tmp_path, monkeypatch, fault)
 
         return CompletedProcess(args, 0, archive)
 
-    monkeypatch.setattr(
-        gate, "api", lambda path: pull if path == "pulls/23" else {"protected": False}
-    )
+    def metadata(path):
+        if path == "pulls/23":
+            return pull
+        if path.startswith("git/commits/"):
+            assert path == "git/commits/" + checkout
+            return {"parents": [{"sha": main}, {"sha": p.head}]}
+        assert path == "branches/main"
+        return {"protected": False, "commit": {"sha": main}}
+
+    monkeypatch.setattr(gate, "api", metadata)
     monkeypatch.setattr(gate, "flat_pages", pages)
     monkeypatch.setattr(
         gate,
@@ -295,7 +315,9 @@ def test_p1_04_review_requires_current_ci_artifact(tmp_path, monkeypatch, fault)
         ),
     )
     result = gate.verify(23, tests=p.tests, **p.args())
-    assert result["status"] == ("PASS" if fault == "valid" else "NEEDS_VERIFICATION")
+    assert result["status"] == (
+        "PASS" if fault in {"valid", "advanced_main"} else "NEEDS_VERIFICATION"
+    )
 
 
 def test_p1_05_legacy_head_without_harness(tmp_path, monkeypatch, capsys):
