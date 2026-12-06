@@ -5,7 +5,7 @@
 | ID | 아이디어 | 상태 | 다음 단계 | 상세 제안 |
 | --- | --- | --- | --- | --- |
 | IDEA-001 | Dev Workflow MCP — 사용자 중심 AI 개발 자동화 | DEFERRED | Work의 PR 이벤트 → 독립 리뷰 → GitHub 저장 실증 계획 승인 | [제안서](docs/proposals/dev-workflow-mcp.md) |
-| IDEA-002 | Workout Hybrid Routing — 자체 의도 판단과 Gemma 결합 | DEFERRED | A1 종료 및 최신 상태 확인 후 비교 평가 설계 | [제안서](docs/proposals/workout-hybrid-routing.md) |
+| IDEA-002 | Workout Hybrid Routing — 자체 의도 판단과 Gemma 결합 | DESIGNING | [B3-3 명세 초안](docs/tasks/workout-agent-hybrid-routing.md)의 직접 처리 범위·응답 계약·평가 기준 승인 대기 | [제안서](docs/proposals/workout-hybrid-routing.md) |
 | IDEA-003 | Workout Routine Presets — 운동 프로그램 저장 및 전환 | DEFERRED | 버전 기반 저장과 루틴 ID·초안·이력 보존 설계 | [제안서](docs/proposals/workout-routine-presets.md) |
 | IDEA-004 | Workout Embedded AI Agents — 운동 기능 내장형 분석·추천·실행 | DEFERRED | 버튼 기반 MVP·개인화 데이터 경계 및 Python/LangChain/LangGraph 비교 설계 승인 | [제안서](docs/proposals/workout-embedded-ai-agents.md) |
 

@@ -1,7 +1,7 @@
 # IDEA-002 · Workout Hybrid Routing
 
 - 최초 논의 및 기록: 2026-12-04 (KST)
-- 상태: DEFERRED / 구현 미승인
+- 상태: DESIGNING / [B3-3 명세 초안](../tasks/workout-agent-hybrid-routing.md) / 구현 승인 대기
 - 논의 당시 main: 9c42b42e89a5babd0bcb662b65877188b87e5553
 - 참고 PR: [#11](https://github.com/hos0ek71/my_skills/pull/11), 당시 HEAD `56d159671b2cad493d6a6b6baf19f3c34f5c4f1a` (미병합)
 - A1 승인 명세 SHA: `0a64e058553081eea452e2efc1c376edf46d0e11`
@@ -75,3 +75,5 @@ INV-01~06, WO-01~03, 승인된 A1 계약·계정 격리·버전·만료·토큰 
 최신 main과 관련 PR 상태, AGENTS.md, REQUIREMENTS.md, ARCHITECTURE.md, DECISIONS.md, REVIEW_POLICY.md, 승인 명세와 실제 provider/engine/tools/테스트·평가 근거를 조회한다. 과거 PR이 병합됐는지 및 실제 제품 통합 상태를 확인한다. 현재 기준·목표 차이를 사용자에게 설명하고 위 후보의 비교 실험 범위와 완료 기준을 논의한다. 별도 [작업 명세](../tasks/TEMPLATE.md) 작성 및 사용자 승인 전 구현하지 않는다. 실호출/외부 데이터 범위도 별도 확인한다.
 
 상태 이력: 2026-12-04 DEFERRED. 사용자가 향후 설계 요소로 보관 요청. 라우터 구현·성능 비교·운영 변경 없음.
+
+2026-12-06 DESIGNING. PR #19 병합 후 main `b7674de`에서 설계 논의를 재개했다. 현재 적용 범위와 승인 항목은 [B3-3 명세 초안](../tasks/workout-agent-hybrid-routing.md)에 기록했다.
