@@ -117,3 +117,5 @@ GitHub 이벤트만으로 작업 ID 필터·재리뷰·상태 전달이 부족�
 참고: [공통 워크플로우 명세](../tasks/shared-agent-context.md), [공식 MCP Events](https://developers.openai.com/plugins/build/mcp-events), [Codex 문서](https://developers.openai.com/codex/), [GitHub 연결 도움말](https://help.openai.com/en/articles/11145903-connecting-github-to-chatgpt). 공식 지원 및 링크는 재개 시 재확인한다.
 
 상태 이력: 2026-12-04 DEFERRED. 별도 다운로드 계획의 핵심 내용과 후보 테스트를 저장소용으로 정리했다. 구현·실증·권한 설정 미수행.
+
+2026-12-06 선행 기반: [DH-01 Development Harness](../tasks/dev-harness-foundation.md)에서 사용자+ChatGPT 테스트 설계, Orca 구현 및 누적 회귀, 독립 리뷰 관문을 먼저 구성한다. 이 기반의 시작은 MCP 큐·Work 이벤트·자동 리뷰/병합의 구현 승인과 구분한다. 기존 자동화 계획은 DEFERRED를 유지한다.
