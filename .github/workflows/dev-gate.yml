@@ -19,9 +19,13 @@ jobs:
         run: |
           set -eu
           git init -q source
-          git -C source -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$BASE_SHA" "$HEAD_SHA"
+          git -C source -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_SHA"
           git -C source cat-file -e "$BASE_SHA^{commit}"
           git -C source cat-file -e "$HEAD_SHA^{commit}"
+          read -r merge integration candidate extra <<< "$(git -C source rev-list --parents -n 1 "$GITHUB_SHA")"
+          test "$merge" = "$GITHUB_SHA" && test "$candidate" = "$HEAD_SHA" && test -z "$extra" || exit 1
+          git -C source merge-base --is-ancestor "$BASE_SHA" "$integration"
+          echo "INTEGRATION_BASE=$integration" >> "$GITHUB_ENV"
       - name: Select policy and pinned contract
         id: plan
         env:
@@ -29,14 +33,14 @@ jobs:
         run: |
           set -eu
           mkdir policy image
-          if git -C source cat-file -e "$BASE_SHA:dev-harness/ci_plan.py" 2>/dev/null; then
-            git -C source archive "$BASE_SHA" dev-harness | tar -x -C policy
-            python -I -c 'import sys,runpy; sys.path.insert(0,"policy/dev-harness"); runpy.run_path("policy/dev-harness/ci_plan.py",run_name="__main__")' source "$PR_NUMBER" "$BASE_SHA" "$HEAD_SHA" > plan.json
+          if git -C source cat-file -e "$INTEGRATION_BASE:dev-harness/ci_plan.py" 2>/dev/null; then
+            git -C source archive "$INTEGRATION_BASE" dev-harness | tar -x -C policy
+            python -I -c 'import sys,runpy; sys.path.insert(0,"policy/dev-harness"); runpy.run_path("policy/dev-harness/ci_plan.py",run_name="__main__")' source "$PR_NUMBER" "$BASE_SHA" "$HEAD_SHA" "$INTEGRATION_BASE" > plan.json
           else
             test "$PR_NUMBER" = 23
             echo 'Bootstrap: candidate runner; independent validation still required.' >> "$GITHUB_STEP_SUMMARY"
             git -C source archive "$HEAD_SHA" dev-harness | tar -x -C policy
-            git -C source merge-base --is-ancestor 30fad41213161c1423c699efc0e4ad24055cdc1d "$BASE_SHA"
+            git -C source merge-base --is-ancestor 30fad41213161c1423c699efc0e4ad24055cdc1d "$INTEGRATION_BASE"
             jq -n --arg base 30fad41213161c1423c699efc0e4ad24055cdc1d --arg head "$HEAD_SHA" '{task:"dev-harness-foundation",base:$base,head:$head,spec:"c7ecc943a4bc8b716c963fc2e1890e6e33e479e9",tests:"c801fa64556ecf0a6e7e010f78a2d74b371987ff"}' > plan.json
           fi
           if jq -e '.legacy == true' plan.json >/dev/null; then
@@ -47,7 +51,7 @@ jobs:
           echo 'legacy=false' >> "$GITHUB_OUTPUT"
           for file in workout-mcp/requirements-test.txt workout-mcp/requirements.txt job-serch/mcp_server/requirements.txt plugins/requirements.txt; do
             dest="image/${file//\//_}"
-            git -C source show "$BASE_SHA:$file" > "$dest"
+            git -C source show "$INTEGRATION_BASE:$file" > "$dest"
           done
       - name: Prepare tools from base dependencies
         if: steps.plan.outputs.legacy == 'false'
@@ -89,8 +93,8 @@ jobs:
           ' dh "$HEAD_SHA" > "$RUNNER_TEMP/dh-replay.json"
           rc=$?
           set -e
-          jq --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson pr "$PR_NUMBER" --arg base "$BASE_SHA" \
-            '. + {ci_run_id:$run,ci_run_attempt:$attempt,pr:$pr,integration_base:$base}' "$RUNNER_TEMP/dh-replay.json" > "$RUNNER_TEMP/dh-result.json"
+          jq --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson pr "$PR_NUMBER" --arg base "$INTEGRATION_BASE" --arg checkout "$GITHUB_SHA" \
+            '. + {ci_run_id:$run,ci_run_attempt:$attempt,pr:$pr,integration_base:$base,checkout_sha:$checkout}' "$RUNNER_TEMP/dh-replay.json" > "$RUNNER_TEMP/dh-result.json"
           jq '{status, cases: (.cases // {} | length), runs: [.runs[]? | {id,exit_code,status,profile,count:(.collected|length)}]}' "$RUNNER_TEMP/dh-result.json"
           exit "$rc"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

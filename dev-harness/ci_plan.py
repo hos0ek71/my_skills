@@ -8,7 +8,7 @@ from review_gate import api, flat_pages
 from spec_validator import Missing, ancestor, contract_at, valid_sha
 
 
-def plan(repo, pr, base, head):
+def plan(repo, pr, base, head, integration_base=None):
     pull = api(f"pulls/{pr}")
     if (pull["base"]["sha"], pull["head"]["sha"]) != (base, head):
         raise Missing("stale workflow")
@@ -25,7 +25,7 @@ def plan(repo, pr, base, head):
         if match and comment["author_association"] == "OWNER":
             task, spec, tests = match.groups()
             approved_base = contract_at(repo, spec, task).manifest["base_sha"]
-            ancestor(repo, approved_base, base)
+            ancestor(repo, approved_base, integration_base or base)
             ancestor(repo, approved_base, spec)
             ancestor(repo, spec, tests)
             ancestor(repo, tests, head)
@@ -37,9 +37,9 @@ def plan(repo, pr, base, head):
 
 if __name__ == "__main__":
     try:
-        repo, pr, base, head = sys.argv[1:]
+        repo, pr, base, head, integration_base = sys.argv[1:]
         if not (valid_sha(base) and valid_sha(head) and int(pr) > 0):
             raise ValueError()
-        print(json.dumps(plan(repo, int(pr), base, head)))
+        print(json.dumps(plan(repo, int(pr), base, head, integration_base)))
     except (ValueError, Missing):
         sys.exit("NEEDS_VERIFICATION: current PR and owner contract pin required")

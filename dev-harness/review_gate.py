@@ -331,16 +331,22 @@ def github_reviews(pr, head, implementers):
 def verify(pr, repo, task, base, spec, head, tests):
     contract = validate(repo, task, base, spec, head)
     pull = api(f"pulls/{pr}")
-    integration_base = pull["base"]["sha"]
+    event_base = pull["base"]["sha"]
+    branch = api("branches/" + pull["base"]["ref"])
+    integration_base = branch["commit"]["sha"]
     if pull["head"]["sha"] != head or pull["state"] != "open":
         raise Missing("current PR revisions differ")
     ancestor(repo, base, integration_base)
+    ancestor(repo, event_base, integration_base)
     accepted = {head}
+    checkout_sha = head
     merge = pull.get("merge_commit_sha")
     if valid_sha(merge):
         parents = [p["sha"] for p in api("git/commits/" + merge)["parents"]]
-        if parents == [integration_base, head]:
-            accepted.add(merge)
+        if parents != [integration_base, head]:
+            raise Missing("current integration commit is unavailable")
+        accepted.add(merge)
+        checkout_sha = merge
     fork = git(repo, "merge-base", integration_base, head).decode().strip()
     paths = diff_paths(repo, fork, head)
     workflows = required_workflows(paths)
@@ -354,7 +360,7 @@ def verify(pr, repo, task, base, spec, head, tests):
                 continue
             same = any(
                 p["number"] == pr
-                and p["base"]["sha"] == integration_base
+                and p["base"]["sha"] == event_base
                 and p["head"]["sha"] == head
                 for p in run["pull_requests"]
             )
@@ -366,7 +372,6 @@ def verify(pr, repo, task, base, spec, head, tests):
             )
             runs.append(run)
     checks = check_runs(workflows, runs, accepted)
-    branch = api("branches/" + pull["base"]["ref"])
     protected = branch.get("protection", {}).get("required_status_checks", {})
     # Unrecognized required contexts need an independently verified provider/run.
     known = {name for names in workflows.values() for name in names}
@@ -444,6 +449,7 @@ def verify(pr, repo, task, base, spec, head, tests):
             tests=tests,
             head=head,
             integration_base=integration_base,
+            checkout_sha=checkout_sha,
         ),
         current,
     )
@@ -474,6 +480,7 @@ def verify(pr, repo, task, base, spec, head, tests):
         tests=tests,
         checks_ok=checks and known_contexts and bool(artifact),
         ci_artifact=artifact,
+        checkout_sha=checkout_sha,
         integration_base=integration_base,
         execution_status=current["status"],
         bootstrap_or_changed_workflow=not trusted,
@@ -503,6 +510,12 @@ def verify(pr, repo, task, base, spec, head, tests):
         else "NEEDS_VERIFICATION"
     )
     fresh = api(f"pulls/{pr}")
-    if (fresh["head"]["sha"], fresh["base"]["sha"]) != (head, integration_base):
+    latest_base = api("branches/" + fresh["base"]["ref"])["commit"]["sha"]
+    if (
+        fresh["head"]["sha"],
+        fresh["base"]["sha"],
+        latest_base,
+        fresh.get("merge_commit_sha"),
+    ) != (head, event_base, integration_base, merge):
         result["status"] = "NEEDS_VERIFICATION"
     return result
