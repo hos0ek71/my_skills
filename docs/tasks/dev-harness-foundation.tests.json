@@ -1,0 +1,298 @@
+{
+  "schema_version": 1,
+  "task_id": "DH-01",
+  "spec_path": "docs/tasks/dev-harness-foundation.md",
+  "base_sha": "30fad41213161c1423c699efc0e4ad24055cdc1d",
+  "requirements": [
+    {
+      "id": "AC-1",
+      "description": "공통 정책·양식"
+    },
+    {
+      "id": "AC-2",
+      "description": "승인 명세 고정"
+    },
+    {
+      "id": "AC-3",
+      "description": "실제 RED/GREEN과 누적 회귀"
+    },
+    {
+      "id": "AC-4",
+      "description": "리뷰 권한과 결함 관리"
+    },
+    {
+      "id": "AC-5",
+      "description": "격리 실행·정제 보고"
+    }
+  ],
+  "categories": {
+    "normal": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-1, TC-2, TC-5"
+    },
+    "boundary": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-7"
+    },
+    "data_quality": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-3, TC-7"
+    },
+    "invalid_input": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-3, TC-12"
+    },
+    "authorization": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-4, TC-9"
+    },
+    "state_transition": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-4, TC-5, TC-10"
+    },
+    "idempotency": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-10"
+    },
+    "concurrency": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-9"
+    },
+    "failure_recovery": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-6, TC-12"
+    },
+    "feature_isolation": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-12"
+    },
+    "regression": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-8, TC-11"
+    },
+    "external_services": {
+      "applicability": "applicable",
+      "reason": "필수 사례 TC-9"
+    }
+  },
+  "test_cases": [
+    {
+      "id": "TC-1",
+      "requirements": [
+        "AC-1"
+      ],
+      "categories": [
+        "normal"
+      ],
+      "type": "document",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "공통 문서, 정책, 스키마, 예시 경로",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "설계 파일과 예시 전용 ID가 모두 존재",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-2",
+      "requirements": [
+        "AC-2"
+      ],
+      "categories": [
+        "normal"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "합성 Git에 고정한 정상 계약과 매핑",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "고정 HEAD의 형식과 참조 검증 통과",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-3",
+      "requirements": [
+        "AC-2"
+      ],
+      "categories": [
+        "invalid_input",
+        "data_quality"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "필수 키·형식·연결 누락, 중복, 미등록 프로필, 제외 이유 공백",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "각 변형 거절",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-4",
+      "requirements": [
+        "AC-2"
+      ],
+      "categories": [
+        "authorization",
+        "state_transition"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "본문·기대값·필수 여부·매핑 변경, 0 SHA, 예시",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "각 변형 거절",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-5",
+      "requirements": [
+        "AC-3"
+      ],
+      "categories": [
+        "normal",
+        "state_transition"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "합성 Git에서 누락 동작의 지정 assertion과 수정",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "동일 파일·전체 nodeid로 RED와 GREEN을 실제 재실행",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-6",
+      "requirements": [
+        "AC-3"
+      ],
+      "categories": [
+        "failure_recovery"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "기준 PASS, 무관 assertion, import 오류, skip, xfail",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "BASELINE_PASS와 INVALID_RED 구분",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-7",
+      "requirements": [
+        "AC-3"
+      ],
+      "categories": [
+        "boundary",
+        "data_quality"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "동명 다른 파일, 파라미터 일부, 변조 XML, skip/xfail/xpass",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "필수 식별자 전체가 PASS일 때만 성공",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-8",
+      "requirements": [
+        "AC-3"
+      ],
+      "categories": [
+        "regression"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "과거 테스트 삭제·기존 실패와 새 테스트 성공",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "회귀 실패와 승인 대체 매핑 대조",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-9",
+      "requirements": [
+        "AC-4"
+      ],
+      "categories": [
+        "authorization",
+        "external_services",
+        "concurrency"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "HEAD 변경, CI 누락·대기·실패·잘못된 SHA, 자체 승인, 열린 P1",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "미해결은 변경 요청, 근거 부족은 검증 필요",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-10",
+      "requirements": [
+        "AC-4"
+      ],
+      "categories": [
+        "idempotency",
+        "state_transition"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "같은 P1의 두 재현, 근거 없는 해결, 후속 리뷰 생략",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "두 사례를 누적하고 미해결 유지",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-11",
+      "requirements": [
+        "AC-4"
+      ],
+      "categories": [
+        "regression"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "재현 테스트 통과·수정 SHA와 현재 독립 리뷰, 열린 P2",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "검토 후보이며 병합은 사용자 결정",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    },
+    {
+      "id": "TC-12",
+      "requirements": [
+        "AC-5"
+      ],
+      "categories": [
+        "invalid_input",
+        "feature_isolation",
+        "failure_recovery"
+      ],
+      "type": "integration",
+      "precondition": "고정 Git 커밋과 격리 합성 자료",
+      "input": "셸·경로·운영 DB 주소, 시간초과·불완전 실행과 민감 로그",
+      "action": "해당 검증기 또는 프로세스 실행 후 결과 대조",
+      "expected": "실행 실패 또는 차단, 공개 필드로만 보고",
+      "side_effects": "운영 접근과 병합 없음",
+      "required": true,
+      "red_expectation": "new_behavior"
+    }
+  ],
+  "regression_suites": [
+    "harness_self",
+    "documents",
+    "security"
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "cases": {
+    "TC-1": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_cli.py::test_documents",
+        "assertion": ""
+      }
+    ],
+    "TC-2": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_spec_validator.py::test_valid",
+        "assertion": "DH01-2-API"
+      }
+    ],
+    "TC-3": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_spec_validator.py::test_invalid",
+        "assertion": "DH01-3-API"
+      }
+    ],
+    "TC-4": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_spec_validator.py::test_pinned",
+        "assertion": "DH01-4-API"
+      }
+    ],
+    "TC-5": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_test_gate.py::test_linked",
+        "assertion": "DH01-5-API"
+      }
+    ],
+    "TC-6": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_test_gate.py::test_baseline",
+        "assertion": "DH01-6-API"
+      }
+    ],
+    "TC-7": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_test_gate.py::test_identity",
+        "assertion": "DH01-7-API"
+      }
+    ],
+    "TC-8": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_test_gate.py::test_regression",
+        "assertion": "DH01-8-API"
+      }
+    ],
+    "TC-9": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_review_gate.py::test_authority",
+        "assertion": "DH01-9-API"
+      }
+    ],
+    "TC-10": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_review_gate.py::test_ledger",
+        "assertion": "DH01-10-API"
+      }
+    ],
+    "TC-11": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_review_gate.py::test_resolved",
+        "assertion": "DH01-11-API"
+      }
+    ],
+    "TC-12": [
+      {
+        "profile": "harness_self",
+        "node": "dev-harness/tests/test_report.py::test_safe",
+        "assertion": "DH01-12-API"
+      }
+    ]
+  },
+  "replacements": {}
+}

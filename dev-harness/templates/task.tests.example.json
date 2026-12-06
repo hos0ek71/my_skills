@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "task_id": "EXAMPLE-01",
+  "spec_path": "docs/tasks/EXAMPLE.md",
+  "base_sha": "0000000000000000000000000000000000000000",
+  "requirements": [
+    {
+      "id": "AC-1",
+      "description": "합성 기능의 정상 조회와 비활성 상태에서의 변경 거절"
+    }
+  ],
+  "categories": {
+    "normal": {
+      "applicability": "applicable",
+      "reason": "합성 예시의 검증 대상"
+    },
+    "boundary": {
+      "applicability": "not_applicable",
+      "reason": "합성 예시 범위 밖; 실제 작업에서 별도로 판단"
+    },
+    "data_quality": {
+      "applicability": "not_applicable",
+      "reason": "합성 예시 범위 밖; 실제 작업에서 별도로 판단"
+    },
+    "invalid_input": {
+      "applicability": "not_applicable",
+      "reason": "합성 예시 범위 밖; 실제 작업에서 별도로 판단"
+    },
+    "authorization": {
+      "applicability": "applicable",
+      "reason": "합성 예시의 검증 대상"
+    },
+    "state_transition": {
+      "applicability": "not_applicable",
+      "reason": "합성 예시 범위 밖; 실제 작업에서 별도로 판단"
+    },
+    "idempotency": {
+      "applicability": "not_applicable",
+      "reason": "합성 예시 범위 밖; 실제 작업에서 별도로 판단"
+    },
+    "concurrency": {
+      "applicability": "not_applicable",
+      "reason": "합성 예시 범위 밖; 실제 작업에서 별도로 판단"
+    },
+    "failure_recovery": {
+      "applicability": "not_applicable",
+      "reason": "합성 예시 범위 밖; 실제 작업에서 별도로 판단"
+    },
+    "feature_isolation": {
+      "applicability": "applicable",
+      "reason": "합성 예시의 검증 대상"
+    },
+    "regression": {
+      "applicability": "applicable",
+      "reason": "합성 예시의 검증 대상"
+    },
+    "external_services": {
+      "applicability": "not_applicable",
+      "reason": "합성 예시 범위 밖; 실제 작업에서 별도로 판단"
+    }
+  },
+  "test_cases": [
+    {
+      "id": "TC-1",
+      "requirements": [
+        "AC-1"
+      ],
+      "categories": [
+        "normal",
+        "regression"
+      ],
+      "type": "integration",
+      "precondition": "합성 계정 A, 정상 조회 가능",
+      "input": "A의 인증된 조회 요청",
+      "action": "조회 API 실행",
+      "expected": "기존 응답 계약 유지",
+      "side_effects": "DB 변경 0건",
+      "required": true,
+      "red_expectation": "baseline_protection"
+    },
+    {
+      "id": "TC-2",
+      "requirements": [
+        "AC-1"
+      ],
+      "categories": [
+        "authorization",
+        "feature_isolation"
+      ],
+      "type": "integration",
+      "precondition": "합성 계정 A의 미적용 토큰, 발급 기능 OFF, 다른 기능 ON, 루틴 v0",
+      "input": "동일 계정의 이전 토큰",
+      "action": "공통 승인 API 실행",
+      "expected": "승인 거절",
+      "side_effects": "루틴 v0 유지, 신규 버전 0개",
+      "required": true,
+      "red_expectation": "new_behavior"
+    }
+  ],
+  "regression_suites": [
+    "workout",
+    "security"
+  ]
+}

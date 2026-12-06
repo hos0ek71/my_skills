@@ -1,0 +1,430 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Development Harness task test contract v1 (draft)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_id",
+    "spec_path",
+    "base_sha",
+    "requirements",
+    "categories",
+    "test_cases",
+    "regression_suites"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9-]{1,63}$"
+    },
+    "spec_path": {
+      "type": "string",
+      "pattern": "^docs/tasks/[a-zA-Z0-9_-]+\\.md$"
+    },
+    "base_sha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "requirements": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^AC-[0-9]+$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "categories": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "normal",
+        "boundary",
+        "data_quality",
+        "invalid_input",
+        "authorization",
+        "state_transition",
+        "idempotency",
+        "concurrency",
+        "failure_recovery",
+        "feature_isolation",
+        "regression",
+        "external_services"
+      ],
+      "properties": {
+        "normal": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "boundary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "data_quality": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "invalid_input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "authorization": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "state_transition": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "idempotency": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "concurrency": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "failure_recovery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "feature_isolation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "regression": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "external_services": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "applicability",
+            "reason"
+          ],
+          "properties": {
+            "applicability": {
+              "enum": [
+                "applicable",
+                "not_applicable"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "test_cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "requirements",
+          "categories",
+          "type",
+          "precondition",
+          "input",
+          "action",
+          "expected",
+          "side_effects",
+          "required",
+          "red_expectation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^TC-[0-9]+$"
+          },
+          "requirements": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^AC-[0-9]+$"
+            }
+          },
+          "categories": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "normal",
+                "boundary",
+                "data_quality",
+                "invalid_input",
+                "authorization",
+                "state_transition",
+                "idempotency",
+                "concurrency",
+                "failure_recovery",
+                "feature_isolation",
+                "regression",
+                "external_services"
+              ]
+            }
+          },
+          "type": {
+            "enum": [
+              "unit",
+              "integration",
+              "browser",
+              "security",
+              "document",
+              "manual"
+            ]
+          },
+          "precondition": {
+            "type": "string",
+            "minLength": 1
+          },
+          "input": {
+            "type": "string",
+            "minLength": 1
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expected": {
+            "type": "string",
+            "minLength": 1
+          },
+          "side_effects": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "red_expectation": {
+            "enum": [
+              "new_behavior",
+              "baseline_protection",
+              "not_applicable"
+            ]
+          }
+        }
+      }
+    },
+    "regression_suites": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "harness_self",
+          "workout",
+          "job_search_mcp",
+          "job_search_harness",
+          "job_pipeline",
+          "job_motivation",
+          "launcher",
+          "security",
+          "documents"
+        ]
+      }
+    }
+  }
+}
