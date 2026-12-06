@@ -472,7 +472,7 @@ class PostgresWorkoutStore:
             raise TimeoutError
         connection.execute("SELECT set_config('statement_timeout', %s, true)", (str(milliseconds),))
 
-    def apply_routines(self, token, *, agent_only=False):
+    def apply_routines(self, token, *, agent_only=False, active_sources=()):
         owner = owner_key()
         try:
             with self.connect() as connection:
@@ -492,6 +492,10 @@ class PostgresWorkoutStore:
                 if applied_version is not None:
                     return {'state': 'applied', 'version': applied_version, 'already_applied': True,
                             'lines': summary['lines'], 'message': '이미 적용된 변경입니다.'}
+                # Applied results are idempotent. Pending legacy agent proposals have
+                # no reliable feature identity and must be previewed again.
+                if agent_only and summary.get('_agent_source') not in active_sources:
+                    raise Blocked('루틴 변경 제안을 찾을 수 없습니다. 미리보기를 다시 만들어 주세요.')
                 if not fresh:
                     raise Blocked('루틴 변경 제안이 만료되었습니다(15분). 미리보기를 다시 만들어 주세요.')
                 current, previous = self._current_routines(connection, owner)

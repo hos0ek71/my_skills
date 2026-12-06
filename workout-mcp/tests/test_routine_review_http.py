@@ -111,7 +111,7 @@ def check_feature_confirmation(chat, review, source, schema_failure=False):
             proposal = service.propose_routines(public, expected_version=None if source == 'mcp' else 0)
         token = proposal['token']
         if source == 'legacy_applied':
-            assert service.confirm_agent_proposal(token)['version'] == 1
+            assert service.confirm_agent_proposal(token, active_sources={'chat'})['version'] == 1
         if source.startswith('legacy'):
             with store.connect() as conn:
                 conn.execute("UPDATE workout_private_routine_proposals SET summary=summary-'_agent_source' "

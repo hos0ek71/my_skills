@@ -130,8 +130,8 @@ def create_app(dsn=None, *, issuer, resource_url, jwks_url=None, token_verifier=
         engine = AgentEngine(agent_provider, ToolExecutor(service), agent_public_messages,
                              public_lookup=agent_public_lookup)
         add_agent_routes(api, engine, service, session_verifier, origin, observer=agent_observer)
-    elif review is not None:
-        add_confirm_route(api, service, session_verifier, origin)
+    if chat_available or review is not None:
+        add_confirm_route(api, service, session_verifier, origin, chat_enabled=chat_available)
     if review is not None:
         add_review_routes(api, review, session_verifier, origin)
     api.mount('/', mcp_app)

@@ -93,10 +93,8 @@ def add_agent_routes(api, engine, service, verifier, origin, *, observer=None):
         finally:
             auth_context_var.reset(context)
 
-    add_confirm_route(api, service, verifier, origin)
 
-
-def add_confirm_route(api, service, verifier, origin):
+def add_confirm_route(api, service, verifier, origin, *, chat_enabled):
     @api.post('/api/agent/confirm')
     async def confirm(request: Request):
         user, failure = await authenticate(request, verifier, origin)
@@ -109,7 +107,12 @@ def add_confirm_route(api, service, verifier, origin):
             return agent_error('invalid_agent_request', 400)
         context = auth_context_var.set(AuthenticatedUser(user))
         try:
-            result = await run_in_threadpool(service.confirm_agent_proposal, value)
+            sources = set()
+            if chat_enabled:
+                sources.add('chat')
+            if getattr(api.state, 'review_available', False):
+                sources.add('review')
+            result = await run_in_threadpool(service.confirm_agent_proposal, value, active_sources=sources)
             return _respond({'state': 'applied', 'source': 'server',
                              'version': result['version'], 'already_applied': result.get('already_applied', False)})
         except Blocked as error:
@@ -124,4 +127,5 @@ def add_confirm_route(api, service, verifier, origin):
 def create_isolated_agent_app(engine, service, verifier, origin, *, observer=None):
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     add_agent_routes(api, engine, service, verifier, origin, observer=observer)
+    add_confirm_route(api, service, verifier, origin, chat_enabled=True)
     return api

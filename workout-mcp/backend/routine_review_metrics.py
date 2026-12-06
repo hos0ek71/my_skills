@@ -93,7 +93,7 @@ def count_period(rows, start, stop):
 def weekly_plan(routines, ids):
     if not ids:
         return None
-    direct, assisting, days = muscle_counts(), muscle_counts(), muscle_counts()
+    direct, assisting, sessions = muscle_counts(), muscle_counts(), muscle_counts()
     for routine_id in ids:
         touched = set()
         for exercise in routines[routine_id]['exercises']:
@@ -107,15 +107,16 @@ def weekly_plan(routines, ids):
                 assisting[helper] += exercise['sets']
                 touched.add(helper)
         for m in touched:
-            days[m] += 1
-    return {'direct_sets': direct, 'assisting_sets': assisting, 'days_by_muscle': days}
+            sessions[m] += 1
+    return {'direct_sets': direct, 'assisting_sets': assisting, 'sessions_by_muscle': sessions}
 
 
 def tracks(exercise, routine_id, rows, today, version):
     """Never pool different options, units of unknown scale, or changed routine versions."""
     by_track = defaultdict(list)
     options = {option['id']: option['label'] for option in exercise.get('equipment_options', ())}
-    ignored = 0
+    excluded = Counter()
+    unassignable = 0
     for row in rows:
         if row['routine'] != routine_id:
             continue
@@ -127,10 +128,10 @@ def tracks(exercise, routine_id, rows, today, version):
             continue
         option = row.get('equipment_id')
         if (options and option not in options) or (not options and option):
-            ignored += 1
+            unassignable += 1
             continue
         if row['record'].get('source') == 'drive-import' or row.get('routine_version') not in (None, version):
-            ignored += 1
+            excluded[option] += 1
             continue
         record = row['record']
         # Known kg/lb are comparable after progress.Session's conversion. A number in an
@@ -144,34 +145,41 @@ def tracks(exercise, routine_id, rows, today, version):
         current = progress.analyze(exercise['name'], records, exercise['sets'], exercise['reps_min'],
                                    exercise['reps_max'], today, detail=True)
         latest = current['sessions'][-1]
+        window_start = progress.comparison_start(date.fromisoformat(latest['date'])).isoformat()
         segment = [s for s in current['sessions'] if latest['segment'] is not None
                    and s['segment'] == latest['segment'] and
-                   (today - date.fromisoformat(s['date'])).days <= progress.WINDOW_DAYS]
+                   s['date'] >= window_start]
         tops = [all(rep >= exercise['reps_max'] for rep in s['reps'][:exercise['sets']]) for s in segment]
         series.append({'exercise': exercise['name'], 'equipment_id': option or None,
                        'equipment': options.get(option), 'unit_class': unit_class,
                        'kind': current['kind'], 'samples': len(records),
                        'comparable_samples': len(segment), 'version_known': version_known,
-                       'last_date': latest['date'], 'last_reps': latest['reps'],
+                       'window_start': window_start, 'last_date': latest['date'], 'last_reps': latest['reps'],
                        'last_load': current['latest']['weights'], 'last_volume': latest['volume'],
                        'status': current['status']['code'], 'label': current['status']['label'],
                        'detail': current['status']['detail'],
                        'three_at_top': len(tops) >= 3 and all(tops[-3:]),
                        'three_extra': len(segment) >= 3 and all(len(s['reps']) > exercise['sets']
                                                                for s in segment[-3:])})
-    return series, ignored
+    return series, excluded, unassignable
 
 
 def composition_counts(routines):
     patterns = Counter()
     unmapped = set()
     mapped = 0
-    for routine in routines.values():
+    overlaps = {}
+    for routine_id, routine in routines.items():
+        local_patterns = Counter()
         for exercise in routine['exercises']:
             group = movement(exercise['name'])
             if group:
                 mapped += 1
-                patterns[group[2]] += 1
+                local_patterns[group[2]] += 1
             else:
                 unmapped.add(exercise['name'])
-    return mapped, dict(sorted(patterns.items())), sorted(unmapped)
+        patterns.update(local_patterns)
+        repeated = [pattern for pattern, count in local_patterns.items() if count > 1]
+        if repeated:
+            overlaps[routine_id] = repeated
+    return mapped, dict(sorted(patterns.items())), sorted(unmapped), overlaps

@@ -107,10 +107,10 @@ def test_only_selected_effects_are_previewed(review, store):
     with pytest.raises(Blocked):
         NeonWorkoutService(store).apply_routines(preview['token'])
     with account(), pytest.raises(Blocked):
-        NeonWorkoutService(store).confirm_agent_proposal(preview['token'])
-    confirmed = NeonWorkoutService(store).confirm_agent_proposal(preview['token'])
+        NeonWorkoutService(store).confirm_agent_proposal(preview['token'], active_sources={'review'})
+    confirmed = NeonWorkoutService(store).confirm_agent_proposal(preview['token'], active_sources={'review'})
     assert confirmed['version'] == 1
-    assert NeonWorkoutService(store).confirm_agent_proposal(preview['token'])['already_applied']
+    assert NeonWorkoutService(store).confirm_agent_proposal(preview['token'], active_sources={'review'})['already_applied']
     original['exercises'].insert(0, original['exercises'].pop(1))
     original['exercises'][1]['sets'] = 4
     assert version_and_routine(store) == (1, original)
@@ -126,10 +126,10 @@ def test_reselection_cancels_only_prior_token_and_retries_are_idempotent(review,
     released = review.cancel(aid, first['selection_revision'])
     assert review.cancel(aid, first['selection_revision']) == released
     with pytest.raises(Blocked):
-        NeonWorkoutService(store).confirm_agent_proposal(first['result']['token'])
+        NeonWorkoutService(store).confirm_agent_proposal(first['result']['token'], active_sources={'review'})
     second = review.preview(aid, [ids['rest_seconds'], ids['reps']], released['selection_revision'])
     assert second['result']['token'] != first['result']['token']
-    NeonWorkoutService(store).confirm_agent_proposal(second['result']['token'])
+    NeonWorkoutService(store).confirm_agent_proposal(second['result']['token'], active_sources={'review'})
     assert review.cancel(aid, second['selection_revision'])['state'] == 'applied'
     exercise = version_and_routine(store)[1]['exercises'][0]
     assert [exercise[k] for k in ('name', 'sets', 'reps_min', 'reps_max', 'rest_seconds')] == [
@@ -189,7 +189,7 @@ def test_approval_racing_cancel_has_only_one_effect(review, store):
             return None
     with ThreadPoolExecutor(2) as pool:
         approve = pool.submit(copy_context().run, run, lambda: NeonWorkoutService(store).confirm_agent_proposal(
-            preview['result']['token']))
+            preview['result']['token'], active_sources={'review'}))
         cancel = pool.submit(copy_context().run, run, lambda: review.cancel(aid, preview['selection_revision']))
         applied, stopped = approve.result(timeout=10), cancel.result(timeout=10)
     assert (applied is None, stopped['state'], version_and_routine(store)[0]) in {
@@ -259,7 +259,7 @@ def test_local_analysis_and_existing_confirmation_change_only_the_selected_order
     option = next(c for c in report['candidates'] if c['kind'] == 'position')
     before = version_and_routine(store)[1]['exercises']
     proposed = service.preview(report['analysis_id'], [option['id']], report['selection_revision'])
-    NeonWorkoutService(store).confirm_agent_proposal(proposed['result']['token'])
+    NeonWorkoutService(store).confirm_agent_proposal(proposed['result']['token'], active_sources={'review'})
     after = version_and_routine(store)[1]['exercises']
     assert after[0]['name'] == option['exercise']
     assert {e['name']: e for e in after} == {e['name']: e for e in before}
@@ -325,3 +325,23 @@ def test_preview_retry_rejects_changed_routine_version(review, store):
     with pytest.raises(ReviewError):
         review.preview(aid, choices, 0)
     assert store.current_routines()[0] == 1
+
+
+@pytest.mark.parametrize('applied', [False, True])
+def test_legacy_selection_replay_preserves_only_committed_result(review, store, applied):
+    report = review.analyze(ROUTINE, PROFILE)
+    aid, ids = report['analysis_id'], [candidate_ids(report)['sets']]
+    preview = review.preview(aid, ids, 0)
+    token = preview['result']['token']
+    if applied:
+        NeonWorkoutService(store).confirm_agent_proposal(token, active_sources={'review'})
+    with store.connect() as conn:
+        conn.execute("UPDATE workout_private_routine_proposals SET summary=summary-'_agent_source' "
+                     "WHERE owner=%s AND token=%s", (owner_key(), token))
+    if applied:
+        result = review.cancel(aid, preview['selection_revision'])
+        assert result['state'] == 'applied' and result['version'] == 1
+    else:
+        with pytest.raises(ReviewError):
+            review.preview(aid, ids, 0)
+    assert store.current_routines()[0] == int(applied)

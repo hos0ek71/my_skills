@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pytest
 
 from backend.neon_service import NeonWorkoutService
-from backend.postgres_store import PostgresWorkoutStore
+from backend.postgres_store import PostgresWorkoutStore, owner_key
 from backend.routine_review_service import ReviewError, RoutineReviewService
 from backend.service import today
 from test_routine_review_selection import account
@@ -32,7 +32,7 @@ def record(service, age, n, name='벤치프레스', unit='kg'):
 
 
 def analyze(review, goal='hypertrophy', priority='chest', plan=None):
-    return review.analyze('PUSH B', {'goal':goal, 'priority':priority, 'weekly_plan':plan or ['PUSH B']})
+    return review.analyze('PUSH B', {'goal':goal, 'priority':priority, 'weekly_plan':['PUSH B'] if plan is None else plan})
 
 
 def axis(report, key):
@@ -77,6 +77,11 @@ def test_identical_preview_retry_after_workout_save_recovers_valid_preview(worko
     record(svc, 0, 9, 'OHP')
     replay = review.preview(report['analysis_id'], selected, 0)
     assert original == replay
+    with svc.store.connect() as conn:
+        proposals = conn.execute('SELECT token, applied_version FROM workout_private_routine_proposals WHERE owner=%s',
+                                 (owner_key(),)).fetchall()
+    assert proposals == [(original['result']['token'], None)]
+    assert svc.store.current_routines()[0] == 0
 
 
 def test_cancel_of_first_selection_never_reports_second_selection_as_its_own(workout):
@@ -89,13 +94,16 @@ def test_cancel_of_first_selection_never_reports_second_selection_as_its_own(wor
     review.preview(aid, [ids['position']], 0)
     assert review.cancel(aid, 1)['state']=='cancelled'
     second = review.preview(aid, [ids['reps']], 2)
-    svc.confirm_agent_proposal(second['result']['token'])
+    svc.confirm_agent_proposal(second['result']['token'], active_sources={'review'})
     try:
         res = review.cancel(aid, 1)
     except ReviewError as error:
         assert error.code == 'review_selection_conflict'
     else:
         assert res['state'] == 'cancelled'
+    assert svc.store.current_routines()[0] == 1
+    repeated = svc.confirm_agent_proposal(second['result']['token'], active_sources={'review'})
+    assert repeated['already_applied'] and repeated['version'] == 1
 
 
 def test_older_comparison_record_invalidates_new_preview(workout):

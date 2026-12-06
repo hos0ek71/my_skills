@@ -1,6 +1,6 @@
 """Account-local, evidence-based routine review. Graph nodes only see the supplied snapshot."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import date
 from functools import lru_cache
 
@@ -45,8 +45,7 @@ def prepare(state):
     routines = {r['id']: r for r in source['routines']}
     today = date.fromisoformat(source['today'])
     windows = metrics.windows(today)
-    start = windows['previous'][0].isoformat()
-    records = [row for row in source['records'] if start <= row['date'] <= today.isoformat()
+    records = [row for row in source['records'] if row['date'] <= today.isoformat()
                and row.get('record', {}).get('reps')]
     periods = {key: metrics.count_period(records, begin, end) for key, (begin, end) in windows.items()}
     planned = metrics.weekly_plan(routines, state['profile'].get('weekly_plan', []))
@@ -55,25 +54,35 @@ def prepare(state):
 
 
 def composition(state):
-    mapped, patterns, unmapped = metrics.composition_counts(state['routines'])
-    selected = state['selected']['exercises']
-    selected_patterns = Counter(group[2] for ex in selected if (group := metrics.movement(ex['name'])))
-    total = sum(len(r['exercises']) for r in state['routines'].values())
-    summary = f'전체 프로그램 {total}개 종목 자리 중 {mapped}개의 주동근과 동작을 확인했습니다.'
+    schedule = state['profile'].get('weekly_plan', [])
+    routines = state['routines']
+    configured = {rid: routines[rid] for rid in dict.fromkeys(schedule)} if schedule else routines
+    mapped, patterns, unmapped, overlaps = metrics.composition_counts(configured)
+    total = sum(len(r['exercises']) for r in configured.values())
+    scope = '주간 계획에 포함된 루틴' if schedule else '저장된 루틴'
+    summary = f'{scope} {total}개 종목 자리 중 {mapped}개의 주동근과 동작을 확인했습니다.'
     lines = [summary]
     if unmapped:
         lines.append('분류가 필요한 종목: ' + ', '.join(unmapped))
-    repeated = [pattern for pattern, count in selected_patterns.items() if count > 1]
-    if repeated:
-        lines.append('선택한 루틴에서 같은 동작 유형이 반복됩니다. 역할을 비교할 후보: ' + ', '.join(repeated))
+    for routine_id, repeated in overlaps.items():
+        lines.append(f"{routine_id}에서 같은 동작 유형이 반복됩니다. 역할을 비교할 후보: " + ', '.join(repeated))
     priority = state['profile']['priority']
-    program_groups = {g[0] for r in state['routines'].values() for ex in r['exercises']
+    program_groups = {g[0] for r in configured.values() for ex in r['exercises']
                       if (g := metrics.movement(ex['name']))}
-    if priority != 'balanced' and priority not in program_groups:
-        lines.append(f'분류된 종목 중 우선 부위인 {metrics.MUSCLES[priority]}을 직접 훈련하는 종목이 없습니다.')
+    if not schedule:
+        lines.append('계획 미입력으로 실제 주간 구성과 우선 부위 충족 여부는 확정할 수 없습니다.')
+    elif priority != 'balanced':
+        label = metrics.MUSCLES[priority]
+        if priority in program_groups:
+            lines.append(f'주간 계획에는 {label} 직접 운동이 포함되어 있습니다.')
+        elif unmapped:
+            lines.append(f'분류된 종목에서 {label} 직접 운동이 확인되지 않았습니다. 미분류 종목의 역할은 확정할 수 없습니다.')
+        else:
+            lines.append(f'주간 계획에는 우선 부위 {label}의 직접 운동이 없습니다.')
     return axis('composition', 'ok' if mapped else 'insufficient', summary, lines,
                 {'mapped': mapped, 'total': total, 'unmapped': unmapped,
-                 'patterns': patterns, 'repeated_in_routine': repeated})
+                 'patterns': patterns, 'overlaps_by_routine': overlaps,
+                 'repeated_in_routine': overlaps.get(state['selected']['id'], [])})
 
 
 def volume(state):
@@ -114,12 +123,14 @@ def frequency(state):
         details = ', '.join(f'{metrics.MUSCLES[m]} {n}일' for m, n in p['days_by_muscle'].items() if n)
         lines.append(f'{p["start"]}~{p["end"]} · 직접 또는 보조로 참여한 날짜: {details or "확인할 기록 없음"}')
     planned = state['planned']
-    values['planned_weekly'] = planned['days_by_muscle'] if planned else None
+    sessions = planned['sessions_by_muscle'] if planned else None
+    values['planned_weekly'] = sessions
+    values['planned_sessions_by_muscle'] = sessions
     if not planned:
-        lines.append('주간 배치를 입력하면 계획 빈도와 실제 기록을 대조할 수 있습니다.')
+        lines.append('주간 계획이 없어 계획 세션 횟수는 판단을 보류합니다.')
     else:
-        details = ', '.join(f'{metrics.MUSCLES[m]} {n}일' for m, n in planned['days_by_muscle'].items() if n)
-        lines.append('지금 입력한 주간 계획의 부위별 참여일: ' + (details or '분류된 종목 없음'))
+        details = ', '.join(f'{metrics.MUSCLES[m]} {n}회' for m, n in sessions.items() if n)
+        lines.append('입력한 주간 계획의 부위별 세션 횟수: ' + (details or '분류된 종목 없음'))
     observed = values['recent']['recorded_days']
     summary = f'최근 완료한 4주 중 {observed}일의 운동 기록을 확인했습니다. 기록 없는 날의 수행 여부는 알 수 없습니다.'
     return axis('frequency', 'ok' if observed else 'insufficient', summary, lines, values)
@@ -127,25 +138,48 @@ def frequency(state):
 
 def progression(state):
     rows = []
+    coverage = []
     texts = []
     ignored = 0
     source = state['snapshot']
     for ex in state['selected']['exercises']:
-        series, omitted = metrics.tracks(ex, source['routine'], state['records'],
+        series, omitted, unassignable = metrics.tracks(ex, source['routine'], state['records'],
                                          date.fromisoformat(source['today']), source['base_version'])
-        ignored += omitted
+        ignored += sum(omitted.values()) + unassignable
         for item in series:
             name = ex['name'] + (f' ({item["equipment"]})' if item['equipment'] else '')
             item['evidence_id'] = f'progression-{len(texts) + 1}'
             texts.append(f'{name} · {item["last_date"]}까지 {item["samples"]}회 기록, '
-                         f'최근 같은 조건 {item["comparable_samples"]}회. {item["label"]}. {item["detail"]}')
+                         f'{item["window_start"]}~{item["last_date"]} 같은 조건 {item["comparable_samples"]}회 '
+                         f'(목표 {ex["sets"]}세트, {item["last_load"]}). {item["label"]}. {item["detail"]}')
             rows.append(item)
+        options = ex.get('equipment_options') or [{'id': None, 'label': None}]
+        for opt in options:
+            tracks = [s for s in series if s['equipment_id'] == opt['id']]
+            label = ex['name'] + (f" ({opt['label']})" if opt['label'] else '')
+            if not tracks and omitted[opt['id']]:
+                status, reason = 'not_comparable', '비교 불가 · 현재 루틴 버전 또는 수행 출처를 연결할 수 없음'
+            elif not tracks:
+                status, reason = 'none', '분석에 사용할 기록 없음'
+            elif usable_target_series(tracks):
+                status, reason = 'comparable', '비교 가능'
+            elif any(t['unit_class'] == 'unspecified' for t in tracks):
+                status, reason = 'not_comparable', '비교 불가 · 중량 단위 미확인'
+            elif all(t['status'] == 'collecting' for t in tracks):
+                status, reason = 'insufficient', '같은 조건의 표본 부족'
+            else:
+                status, reason = 'not_comparable', '비교 불가 · ' + metrics_text(tracks)
+            line = f'{label} · {reason}'
+            if status != 'comparable':
+                line += ' · ' + ('기구 간 공유 목표 판단 보류' if len(options) > 1 else '수행 목표 판단 보류')
+                texts.append(line)
+            coverage.append({'exercise': ex['name'], 'equipment_id': opt['id'], 'status': status, 'reason': line})
     if ignored:
         texts.append(f'기구·이관 출처·루틴 버전을 현재 대상에 연결할 수 없는 기록 {ignored}개를 추세에서 분리했습니다.')
-    usable = sum(row['status'] in USABLE for row in rows)
-    summary = f'선택한 루틴의 종목·기구 조합 {len(rows)}개 중 {usable}개에서 비교 가능한 수행 상태를 확인했습니다.'
+    usable = sum(target['status'] == 'comparable' for target in coverage)
+    summary = f'선택한 루틴의 종목·기구 조합 {len(coverage)}개 중 {usable}개에서 비교 가능한 수행 상태를 확인했습니다.'
     return axis('progression', 'ok' if usable else 'insufficient', summary, texts or [summary],
-                {'series': rows, 'excluded_records': ignored})
+                {'series': rows, 'coverage': coverage, 'excluded_records': ignored})
 
 
 def usable_target_series(series):
@@ -242,20 +276,10 @@ def balance(state):
 
 def program_advice(state):
     composition_metrics = state['composition']['metrics']
-    advice = [f'선택한 루틴에서 {pattern} 동작이 겹칩니다. 두 종목을 유지할 목적과 기구 차이를 먼저 확인해 보세요.'
-              for pattern in composition_metrics['repeated_in_routine']]
-    priority = state['profile']['priority']
-    planned = state['planned']
-    if priority == 'balanced' or not planned:
-        return advice
-    label = metrics.MUSCLES[priority]
-    planned_days = planned['days_by_muscle'][priority]
-    recent = state['frequency']['metrics']['recent']
-    recorded_days = recent['days_by_muscle'][priority]
-    observed_each_week = all(any(w['days_by_muscle'].values()) for w in recent['weeks'])
-    if observed_each_week and recorded_days < 4 * planned_days:
-        advice.append(f'{label} 참여일은 최근 4주에 {recorded_days}일 기록됐습니다. 지금 입력한 주간 배치는 '
-                      f'주 {planned_days}일입니다. 현재 가능한 일정과 미기록일을 확인해 보세요.')
+    advice = [f'{routine}에서 {pattern} 동작이 겹칩니다. 두 종목을 유지할 목적과 기구 차이를 먼저 확인해 보세요.'
+              for routine, patterns in composition_metrics['overlaps_by_routine'].items() for pattern in patterns]
+    if state['planned']:
+        advice.append('주간 배치는 세션 횟수이고 최근 4주 기록은 운동 날짜 수입니다. 계획 날짜가 없어 일정 부족 판단은 보류합니다.')
     return advice
 
 
@@ -274,8 +298,10 @@ def assemble(state):
                          "그 기록의 수행 당시 목표는 확인할 수 없습니다.")
     if any(row['record'].get('source') == 'drive-import' for row in state['records']):
         uncertain.append('이관 기록은 종목별 수행량에만 집계했습니다. 실제 루틴 귀속이 불명확해 목표 추천에서 제외했습니다.')
+    uncertain.extend(t['reason'] for t in state['progression']['metrics']['coverage']
+                     if t['status'] != 'comparable')
     if not state['planned']:
-        uncertain.append('주간 계획을 입력하면 현재 계획과 실제 빈도를 비교할 수 있습니다.')
+        uncertain.append('주간 계획이 없어 계획 대비 판단은 보류합니다.')
     if state['composition']['metrics']['unmapped']:
         uncertain.append('분류되지 않은 종목은 해당 부위의 집계와 균형 판단에서 제외했습니다.')
     uncertain.extend(a['summary'] for a in axes if a['status'] == 'insufficient')

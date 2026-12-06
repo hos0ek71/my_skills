@@ -75,8 +75,13 @@ class ReviewStore:
         version, public = self.workout._current_routines(connection, owner)
         if public is None:
             public = routines.to_public(routines.default_internal())
-        if not any(r['id'] == routine for r in public):
+        selected = next((r for r in public if r['id'] == routine), None)
+        if selected is None:
             raise ReviewError(404, 'review_routine_unavailable')
+        # Older sessions are needed only for the selected targets. The progress
+        # algorithm follows the weight segment backwards from its last session.
+        names = sorted({name for ex in selected['exercises'] for name in (ex['name'], ex.get('legacy_name')) if name})
+        slots = [ex['slot_id'] for ex in selected['exercises'] if ex.get('slot_id')]
         rows = connection.execute(
             'SELECT routine, exercise, workout_date, slot_id, equipment_id, '
             "jsonb_strip_nulls(jsonb_build_object('reps',record->'reps','weights',record->'weights',"
@@ -84,11 +89,12 @@ class ReviewStore:
             "'source',record->'source')) FROM ("
             "SELECT routine, exercise, workout_date, record->>'slot_id' AS slot_id, "
             "record->>'equipment_id' AS equipment_id, false AS native, record "
-            'FROM workout_private_records WHERE owner=%s AND workout_date BETWEEN %s AND %s UNION ALL '
+            'FROM workout_private_records WHERE owner=%s AND workout_date<=%s UNION ALL '
             "SELECT routine, record->>'name', workout_date, slot_id, equipment_id, true, record "
-            'FROM workout_private_equipment_records WHERE owner=%s AND workout_date BETWEEN %s AND %s'
-            ') combined ORDER BY workout_date, routine, native, exercise, slot_id, equipment_id',
-            (owner, start, day, owner, start, day),
+            'FROM workout_private_equipment_records WHERE owner=%s AND workout_date<=%s'
+            ') combined WHERE workout_date >= %s OR (routine=%s AND (exercise=ANY(%s) OR slot_id=ANY(%s))) '
+            'ORDER BY workout_date, routine, native, exercise, slot_id, equipment_id',
+            (owner, day, owner, day, start, routine, names, slots),
         )
         records = {}
         for rid, name, recorded_day, slot, option, record in rows:

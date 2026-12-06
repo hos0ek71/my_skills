@@ -142,19 +142,29 @@ class RoutineReviewService:
             cancel = command[0] == 'cancel'
             if not fresh and not cancel:
                 raise ReviewError(409, 'review_expired')
-            if token:
-                applied = connection.execute(
-                    'SELECT applied_version FROM workout_private_routine_proposals WHERE owner=%s AND token=%s',
-                    (owner, token),
-                ).fetchone()
-                if applied and applied[0] is not None:
-                    if cancel:
-                        return {'state': 'applied', 'version': applied[0], 'already_applied': True,
-                                'selection_revision': current}
-                    raise ReviewError(409, 'review_already_applied')
             retry = revision == current - 1 and command == last
             if revision != current and not retry:
                 raise ReviewError(409, 'review_selection_conflict')
+            if token:
+                proposal = connection.execute(
+                    "SELECT applied_version, base_version, created_at >= clock_timestamp() - interval '15 minutes' "
+                    "FROM workout_private_routine_proposals WHERE owner=%s AND token=%s "
+                    "AND summary->'_agent_proposal'='true'::jsonb "
+                    "AND (summary->>'_agent_source'='review' OR "
+                    "(applied_version IS NOT NULL AND NOT (summary ? '_agent_source')))",
+                    (owner, token),
+                ).fetchone()
+                if proposal and proposal[0] is not None:
+                    if cancel:
+                        return {'state': 'applied', 'version': proposal[0], 'already_applied': True,
+                                'selection_revision': current}
+                    raise ReviewError(409, 'review_already_applied')
+                if retry:
+                    if not proposal or not proposal[2]:
+                        raise ReviewError(409, 'review_expired')
+                    if self.store.workout._current_routines(connection, owner)[0] != proposal[1]:
+                        raise ReviewError(409, 'stale_review')
+                    return previous
             if cancel:
                 if retry:
                     return previous
@@ -194,7 +204,7 @@ class RoutineReviewService:
         bound = TransactionStore(self.store.workout, connection)
         try:
             result = NeonWorkoutService(bound).propose_routines(
-                desired, expected_version=version, deadline=limit)
+                desired, expected_version=version, deadline=limit, agent_source='review')
         except Blocked:
             raise ReviewError(409, 'invalid_review_change') from None
         if result['state'] != 'proposed' or result['routines'] != desired:

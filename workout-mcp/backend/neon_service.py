@@ -163,7 +163,7 @@ class NeonWorkoutService(Service):
             result['restore_routines'] = [{**routine, 'restore_version': version} for routine in restored]
         return result
 
-    def propose_routines(self, routines, note='', *, expected_version=None, deadline=None):
+    def propose_routines(self, routines, note='', *, expected_version=None, deadline=None, agent_source='chat'):
         note = ' '.join(str(note or '').split())[:200]
         current_version, public = self.store.current_routines()
         if expected_version is not None and current_version != expected_version:
@@ -209,7 +209,7 @@ class NeonWorkoutService(Service):
             token = self.store.propose_routines(current_version, new, note, summary)
         else:
             token = self.store.propose_routines(current_version, new, note,
-                                                {**summary, '_agent_proposal': True}, deadline=deadline)
+                                                {**summary, '_agent_proposal': True, '_agent_source': agent_source}, deadline=deadline)
         return {'state': 'proposed', 'token': token, 'base_version': current_version, 'note': note,
                 'routines': new, **summary,
                 'message': '아직 적용되지 않았습니다. 변경 내용을 사용자에게 보여 주고 확인을 받은 뒤 apply_routine_change를 호출하세요.'}
@@ -217,8 +217,8 @@ class NeonWorkoutService(Service):
     def apply_routines(self, token):
         return self.store.apply_routines(token)
 
-    def confirm_agent_proposal(self, token):
-        return self.store.apply_routines(token, agent_only=True)
+    def confirm_agent_proposal(self, token, *, active_sources):
+        return self.store.apply_routines(token, agent_only=True, active_sources=active_sources)
 
     def progress(self, exercise=None, slot_id=None, equipment_id=None):
         if slot_id is not None or equipment_id is not None:
