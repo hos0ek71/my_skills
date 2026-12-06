@@ -42,35 +42,21 @@ class ProviderError(Exception):
         self.code = code
 
 
-class CloudflareProvider:
-    def __init__(self, client, account_id, token, *, profile=BASELINE):
+class CloudflareTransport:
+    def __init__(self, client, account_id, token):
         if not re.fullmatch(r'[a-fA-F0-9]{32}', account_id) or not re.fullmatch(r'[A-Za-z0-9_.-]+', token):
             raise ValueError('invalid Workers AI credentials')
         self._client = client
-        self._profile = profile
-        self._tools = tool_definitions(profile)
         self._url = f'https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions'
         self._token = token
 
-    @property
-    def profile(self):
-        return self._profile
-
-    async def infer(self, public_message, timeout):
+    async def complete(self, body, timeout):
         if self._client is not None:
-            return await self._infer(self._client, public_message, timeout)
-        # A Vercel invocation can use a different event loop. Own the client per call.
+            return await self._post(self._client, body, timeout)
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
-            return await self._infer(client, public_message, timeout)
+            return await self._post(client, body, timeout)
 
-    async def _infer(self, client, public_message, timeout):
-        body = {
-            'model': MODEL, 'tool_choice': 'auto', 'temperature': 0,
-            'stream': False, 'max_tokens': 512, 'chat_template_kwargs': {'enable_thinking': False},
-            'messages': [{'role': 'system', 'content': OPTIMIZED_SYSTEM},
-                         {'role': 'user', 'content': public_message}],
-            'tools': self._tools,
-        }
+    async def _post(self, client, body, timeout):
         try:
             async with client.stream(
                 'POST', self._url, headers={'Authorization': f'Bearer {self._token}'},
@@ -103,3 +89,24 @@ class CloudflareProvider:
         if not isinstance(output, dict) or output.get('model') not in (None, MODEL, MODEL.removeprefix('@cf/')):
             raise ProviderError('invalid_model_output')
         return output
+
+
+class CloudflareProvider:
+    def __init__(self, client, account_id, token, *, profile=BASELINE):
+        self._transport = CloudflareTransport(client, account_id, token)
+        self._profile = profile
+        self._tools = tool_definitions(profile)
+
+    @property
+    def profile(self):
+        return self._profile
+
+    async def infer(self, public_message, timeout):
+        body = {
+            'model': MODEL, 'tool_choice': 'auto', 'temperature': 0,
+            'stream': False, 'max_tokens': 512, 'chat_template_kwargs': {'enable_thinking': False},
+            'messages': [{'role': 'system', 'content': OPTIMIZED_SYSTEM},
+                         {'role': 'user', 'content': public_message}],
+            'tools': self._tools,
+        }
+        return await self._transport.complete(body, timeout)

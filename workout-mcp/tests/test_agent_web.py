@@ -182,7 +182,7 @@ def hosted(tls, monkeypatch):
     monkeypatch.setattr('backend.neon_service.today', lambda: DAY)
 
     @contextmanager
-    def serve(*, enabled=True, configured=True, mode='synthetic'):
+    def serve(*, enabled=True, configured=True, mode='synthetic', review_enabled=False):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             origin = f'https://127.0.0.1:{listener.getsockname()[1]}'
@@ -192,6 +192,9 @@ def hosted(tls, monkeypatch):
             # Keep the feature contract visible in RED assertions against the baseline factory.
             options = {'agent_enabled': enabled, 'agent_provider': provider if configured else None,
                        'agent_public_messages': tuple(PUBLIC), 'agent_mode': mode}
+            if review_enabled:
+                options['review_enabled'] = True
+
             class LocalOAuth(FakeOAuth):
                 async def verify_token(self, token):
                     verified = await super().verify_token(token)

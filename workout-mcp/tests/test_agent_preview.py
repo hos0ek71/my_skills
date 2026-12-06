@@ -330,3 +330,36 @@ def test_live_deployment_rejects_an_alias_even_without_origin(configured, monkey
     # Do not supply any Origin for this client, as in an authenticated API call.
     asyncio.run(visit(workout_app.from_environment(), {}, check))
     assert not capture.requests
+
+
+@pytest.mark.parametrize('fail_initialization', [False, True])
+def test_review_preview_preserves_workout_when_its_schema_is_unavailable(configured, monkeypatch, fail_initialization):
+    from backend.routine_review_service import RoutineReviewService
+
+    monkeypatch.setenv('WORKOUT_ROUTINE_REVIEW_ENABLED', 'yes')
+    capture = Capture()
+    monkeypatch.setattr('backend.agent_provider.httpx.AsyncClient', capture)
+    if fail_initialization:
+        def unavailable(self):
+            raise RuntimeError('synthetic schema initialization failure')
+        monkeypatch.setattr(RoutineReviewService, 'initialize', unavailable)
+
+    async def check(client):
+        page = await client.get('/app')
+        assert page.status_code == 200 and '/agent-chat.js' in page.text
+        assert ('/routine-review.js' in page.text) is (not fail_initialization)
+        alias = {'Host': 'synthetic-alias.invalid'}
+        assert '/routine-review.js' not in (await client.get('/app', headers=alias)).text
+        req = {'routine': 'PUSH A', 'profile': {'goal': 'strength', 'priority': 'balanced'}}
+        result = await client.post('/api/routine-review/analyze', json=req)
+        assert result.status_code == (503 if fail_initialization else 200)
+        assert result.headers['cache-control'] == 'no-store'
+        assert (await client.post('/api/routine-review/analyze', json=req, headers=alias)).status_code == 403
+        assert not capture.requests
+        assert (await client.get('/.well-known/oauth-protected-resource/mcp')).status_code == 200
+        opened = await client.post('/api/tool', json={'name': 'open_workout'})
+        assert opened.json()['structuredContent']['routines']
+        chat = await client.post('/api/agent/chat', json={'message': CANONICAL})
+        assert chat.status_code == 200 and len(capture.requests) == 1
+
+    asyncio.run(visit(workout_app.from_environment(), configured, check))
