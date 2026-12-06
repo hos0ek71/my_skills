@@ -112,7 +112,9 @@ def sandbox(args, scratch, db):
         )
         policy = (
             '(version 1)(deny default)(import "system.sb")(allow process* sysctl-read mach-lookup ipc-posix* '
-            "file-read-metadata system-socket)(allow file-read* " + rule + ")"
+            "file-read-metadata system-socket)(allow signal (target same-sandbox))(allow file-read* "
+            + rule
+            + ")"
             "(allow file-read* file-write* (subpath "
             + json.dumps(str(scratch.resolve()))
             + "))"
@@ -184,7 +186,9 @@ def observe(repo, sha, profile, directory, markers, *, selectors=None, collect=F
         env = {
             "HOME": str(scratch / "home"),
             "TMPDIR": str(scratch / "tmp"),
-            "PATH": os.defpath,
+            "PATH": "/Library/Developer/CommandLineTools/usr/bin:" + os.defpath
+            if sys.platform == "darwin"
+            else os.defpath,
             "LANG": "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
