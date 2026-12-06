@@ -1,0 +1,90 @@
+name: Development Harness
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  verify:
+    name: Development harness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Fetch immutable revisions without credential persistence or submodules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init -q source
+          git -C source -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags --no-recurse-submodules "https://github.com/$GITHUB_REPOSITORY.git" "$BASE_SHA" "$HEAD_SHA"
+          git -C source cat-file -e "$BASE_SHA^{commit}"
+          git -C source cat-file -e "$HEAD_SHA^{commit}"
+      - name: Select policy and pinned contract
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir policy image
+          if git -C source cat-file -e "$BASE_SHA:dev-harness/ci_plan.py" 2>/dev/null; then
+            git -C source archive "$BASE_SHA" dev-harness | tar -x -C policy
+            python -I -c 'import sys,runpy; sys.path.insert(0,"policy/dev-harness"); runpy.run_path("policy/dev-harness/ci_plan.py",run_name="__main__")' source "$PR_NUMBER" "$BASE_SHA" "$HEAD_SHA" > plan.json
+          else
+            test "$PR_NUMBER" = 23
+            echo 'Bootstrap: candidate runner; independent validation still required.' >> "$GITHUB_STEP_SUMMARY"
+            git -C source archive "$HEAD_SHA" dev-harness | tar -x -C policy
+            jq -n --arg base "$BASE_SHA" --arg head "$HEAD_SHA" '{task:"dev-harness-foundation",base:$base,head:$head,spec:"c7ecc943a4bc8b716c963fc2e1890e6e33e479e9",tests:"989ddec0b917a62bc4da3eb798d792acba3e54c7"}' > plan.json
+          fi
+          for file in workout-mcp/requirements-test.txt workout-mcp/requirements.txt job-serch/mcp_server/requirements.txt plugins/requirements.txt; do
+            dest="image/${file//\//_}"
+            git -C source show "$BASE_SHA:$file" > "$dest"
+          done
+      - name: Prepare tools from base dependencies
+        run: |
+          set -eu
+          cat > image/Dockerfile <<'DOCKER'
+          FROM python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7
+          COPY *.txt /locks/
+          RUN pip install --no-cache-dir --require-hashes -r /locks/workout-mcp_requirements-test.txt -r /locks/workout-mcp_requirements.txt -r /locks/job-serch_mcp_server_requirements.txt
+          RUN git config --system --add safe.directory /repo
+          DOCKER
+          if jq -e '.task' plan.json >/dev/null; then
+            spec=$(jq -r .spec plan.json)
+            task=$(jq -r .task plan.json)
+            suites=$(git -C source show "$spec:docs/tasks/$task.tests.json" | jq -rc .regression_suites)
+            if jq -e 'index("workout")' <<< "$suites" >/dev/null; then
+              cat >> image/Dockerfile <<'DOCKER'
+          ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+          RUN apt-get update && apt-get install -y --no-install-recommends postgresql && python -m playwright install --with-deps chromium
+          DOCKER
+            fi
+            if jq -e 'index("job_pipeline") or index("job_motivation")' <<< "$suites" >/dev/null; then
+              echo 'RUN pip install --no-cache-dir -r /locks/plugins_requirements.txt' >> image/Dockerfile
+            fi
+          fi
+          docker build -q -t dh-offline image
+      - name: Replay tests in disposable offline container
+        run: |
+          set -eu
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt=no-new-privileges --pids-limit 512 --user 65534:65534 --tmpfs /tmp:rw,exec,mode=1777 --shm-size=256m -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 --mount "type=bind,src=$PWD/source,dst=/repo,readonly" --mount "type=bind,src=$PWD/policy/dev-harness,dst=/policy,readonly" --mount "type=bind,src=$PWD/plan.json,dst=/plan.json,readonly" dh-offline sh -ec '
+            if command -v pg_config >/dev/null && [ -x "$(pg_config --bindir)/initdb" ]; then
+              export WORKOUT_TEST_POSTGRES_DSN=postgresql://postgres@127.0.0.1:5432/postgres
+              "$(pg_config --bindir)/initdb" -U postgres -A trust -D /tmp/pg >/dev/null
+              "$(pg_config --bindir)/pg_ctl" -D /tmp/pg -l /tmp/pglog -o "-k /tmp -h 127.0.0.1" -w start >/dev/null
+            fi
+            exec python /policy/ci_check.py /repo "$1" /plan.json
+          ' dh "$HEAD_SHA" > "$RUNNER_TEMP/dh-result.json"
+          rc=$?
+          set -e
+          jq '{status, cases: (.cases // {} | length), runs: [.runs[]? | {id,exit_code,status,profile,count:(.collected|length)}]}' "$RUNNER_TEMP/dh-result.json"
+          exit "$rc"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dh-validation
+          path: ${{ runner.temp }}/dh-result.json
+          if-no-files-found: warn
+          retention-days: 7
