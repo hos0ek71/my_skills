@@ -136,7 +136,8 @@ class ProgressDetailScreen extends StatefulWidget {
 
 class _ProgressDetailScreenState extends State<ProgressDetailScreen> {
   late Future<_Json> details = load();
-  Future<_Json> load() => widget.repository.tool('get_progress', widget.lookup)..ignore();
+  Future<_Json> load() =>
+      widget.repository.tool('get_progress', widget.lookup)..ignore();
 
   static const events = {
     'weight_up': '증량 달성',
@@ -159,7 +160,9 @@ class _ProgressDetailScreenState extends State<ProgressDetailScreen> {
             if (snapshot.hasError) {
               return _LoadError(
                 snapshot.error,
-                () => setState(() { details = load(); }),
+                () => setState(() {
+                  details = load();
+                }),
               );
             }
             final p = snapshot.requireData['exercise'] as _Json;

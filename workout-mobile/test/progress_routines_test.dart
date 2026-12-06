@@ -96,42 +96,58 @@ void main() {
     }
   });
 
-  testWidgets('progress refresh and detail retries recover from a fast failure', (tester) async {
-    var overviewCalls = 0;
-    var detailCalls = 0;
-    final api = _Tools((name, args) {
-      final empty = <String, dynamic>{
-        'status': {'label': '기록 없음', 'detail': ''}, 'latest': null,
-        'sessions': [], 'basis': '목표 세트', 'target': {'sets': 2, 'reps_min': 8, 'reps_max': 12},
-      };
-      if (args.isNotEmpty) {
-        if (++detailCalls < 3) throw const WorkoutApiException('상세 연결 실패');
-        return {'exercise': empty};
-      }
-      if (++overviewCalls == 2) throw const WorkoutApiException('목록 연결 실패');
-      return {
-        'groups': [{'routine':'B', 'label':'등', 'exercises':['로우']}],
-        'exercises':{'로우':empty},
-      };
-    });
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ProgressScreen(repository: api))));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('새로고침'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('목록 연결 실패'), findsOneWidget);
-    await tester.tap(find.text('다시 조회'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('로우'));
-    await tester.pumpAndSettle();
-    for (var i=0; i<2; i++) {
-      expect(find.textContaining('상세 연결 실패'), findsOneWidget);
+  testWidgets(
+    'progress refresh and detail retries recover from a fast failure',
+    (tester) async {
+      var overviewCalls = 0;
+      var detailCalls = 0;
+      final api = _Tools((name, args) {
+        final empty = <String, dynamic>{
+          'status': {'label': '기록 없음', 'detail': ''},
+          'latest': null,
+          'sessions': [],
+          'basis': '목표 세트',
+          'target': {'sets': 2, 'reps_min': 8, 'reps_max': 12},
+        };
+        if (args.isNotEmpty) {
+          if (++detailCalls < 3) throw const WorkoutApiException('상세 연결 실패');
+          return {'exercise': empty};
+        }
+        if (++overviewCalls == 2) throw const WorkoutApiException('목록 연결 실패');
+        return {
+          'groups': [
+            {
+              'routine': 'B',
+              'label': '등',
+              'exercises': ['로우'],
+            },
+          ],
+          'exercises': {'로우': empty},
+        };
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ProgressScreen(repository: api)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('새로고침'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('목록 연결 실패'), findsOneWidget);
       await tester.tap(find.text('다시 조회'));
       await tester.pumpAndSettle();
-    }
-    expect(find.text('기록이 없습니다.'), findsOneWidget);
-    expect(overviewCalls, 3);
-    expect(detailCalls, 3);
-  });
+      await tester.tap(find.text('로우'));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 2; i++) {
+        expect(find.textContaining('상세 연결 실패'), findsOneWidget);
+        await tester.tap(find.text('다시 조회'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('기록이 없습니다.'), findsOneWidget);
+      expect(overviewCalls, 3);
+      expect(detailCalls, 3);
+    },
+  );
 
   testWidgets(
     'historical restore sends full snapshot and requires approval after preview',
